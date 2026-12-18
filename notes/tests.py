@@ -74,8 +74,21 @@ while True:
 """
 
 
+def _local_database_stats():
+    """允许已有数据库，仅检查测试期间文件是否变化。"""
+    stats = {}
+    for path in (ROOT / "db.sqlite3", ROOT / ".notes" / "history.sqlite3"):
+        try:
+            info = path.stat()
+        except FileNotFoundError:
+            continue
+        stats[path] = (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+    return stats
+
+
 class NotesTest(unittest.TestCase):
     def setUp(self):
+        self.local_before = _local_database_stats()
         capture.shutdown_for_tests()
         self.tmp = tempfile.TemporaryDirectory()
         self.db_path = Path(self.tmp.name) / "n.sqlite3"
@@ -98,8 +111,7 @@ class NotesTest(unittest.TestCase):
             os.environ["NOTES_MODEL_DIR"] = _ORIG_MODEL_DIR
         db.reset()
         self.tmp.cleanup()
-        self.assertFalse((ROOT / "db.sqlite3").exists())
-        self.assertFalse((ROOT / ".notes" / "history.sqlite3").exists())
+        self.assertEqual(_local_database_stats(), self.local_before)
 
     def rid(self):
         self._seq += 1
@@ -652,7 +664,7 @@ class NotesTest(unittest.TestCase):
             self.assertEqual(srv_dir.stat().st_mode & 0o077, 0)
             self.assertEqual((srv_dir / "history.sqlite3").stat().st_mode & 0o077, 0)
             self.assertFalse((work / "db.sqlite3").exists())
-            self.assertFalse((ROOT / "db.sqlite3").exists())
+            self.assertEqual(_local_database_stats(), self.local_before)
 
             children = subprocess.run(
                 ["pgrep", "-P", str(proc.pid)],
