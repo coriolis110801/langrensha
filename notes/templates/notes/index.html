@@ -291,6 +291,7 @@
         <button type="button" id="btn-pause" class="act" hidden>暂停转写</button>
         <button type="button" id="btn-resume" class="act" aria-describedby="quick-notice" hidden>恢复语音转写</button>
         <p id="start-hint" class="hint" role="status"></p>
+        <p id="asr-status" class="hint" role="status"></p>
         <button type="button" id="btn-cancel-wait" class="act" hidden>取消等待</button>
         <button type="button" id="analysis-quick" class="primary" aria-describedby="quick-notice" disabled>开启 M4 分析</button>
         <button type="button" id="analysis-quick-stop" class="act" hidden>关闭 M4 分析</button>
@@ -830,6 +831,12 @@
 
       function paintStatus() {
         var row = game();
+        byId("asr-status").textContent = {
+          ready: "Sherpa 实时转写 · Paraformer 复听就绪",
+          paraformer: "Sherpa 实时转写 · 上条终稿由 Paraformer 复听",
+          fallback: "上条复听未采用，已保留 Sherpa 终稿",
+          sherpa: "复听不可用，使用 Sherpa 转写"
+        }[row?.asr] || "";
         var seq = row ? currentSeq(row) : null;
         document.getElementById("side-meta").textContent = row
           ? "第 " + row.day + " 天 · 第 " + row.round + " 轮 · 我的座位 " + row.my_seat
@@ -1502,6 +1509,14 @@
         card.appendChild(times);
         if (observation) return card;
         card.appendChild(el("p", "final", "终稿：" + (seg.text || "（空）")));
+        if (seg.originals?.length) {
+          const sources = { paraformer: "Paraformer", fallback: "Sherpa 回退", sherpa: "Sherpa" };
+          const details = el("details");
+          details.append(el("summary", "hint", "核对纠词前原文 · " + sources[seg.originals.at(-1).asr]));
+          for (const line of seg.originals)
+            details.append(el("p", "final", sources[line.asr] + " · " + line.text));
+          card.appendChild(details);
+        }
         card.appendChild(el("p", "hand", "手记：" + (seg.note || "（空）")));
         return card;
       }

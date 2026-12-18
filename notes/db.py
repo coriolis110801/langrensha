@@ -308,7 +308,7 @@ def close_open(conn, game_id, end_ms, *, interrupted=True):
         )
 
 
-def append_final(conn, game_id, source, text):
+def append_final(conn, game_id, source, text, *, original=None):
     if not text:
         return
     row = conn.execute(
@@ -323,6 +323,27 @@ def append_final(conn, game_id, source, text):
         return
     merged = f"{row['text']}\n{text}" if row["text"] else text
     conn.execute("UPDATE segments SET text=? WHERE id=?", (merged, row["id"]))
+
+    if original:
+        # 第一次收到新实时终稿才创建。旧段和手改稿不回填。
+        conn.execute("""CREATE TABLE IF NOT EXISTS asr_originals (
+            id INTEGER PRIMARY KEY, segment_id INTEGER NOT NULL,
+            backend TEXT NOT NULL, raw_text TEXT NOT NULL)""")
+        conn.execute("CREATE INDEX IF NOT EXISTS asr_by_segment ON asr_originals(segment_id)")
+        conn.execute("INSERT INTO asr_originals(segment_id, backend, raw_text) VALUES (?, ?, ?)",
+                     (row["id"], *original))
+
+
+def originals(conn, game_id):
+    """仅供本地时间线核对。分析、导出与普通段查询不关联原文表。"""
+    result = {}
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='asr_originals'").fetchone():
+        for row in conn.execute("""
+            SELECT o.segment_id, o.backend, o.raw_text FROM segments AS s
+            JOIN asr_originals AS o ON o.segment_id=s.id WHERE s.game_id=? ORDER BY o.id
+        """, (game_id,)):
+            result.setdefault(row["segment_id"], []).append(dict(asr=row["backend"], text=row["raw_text"]))
+    return result
 
 
 def find_action(conn, request_id, op):

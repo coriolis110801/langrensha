@@ -71,6 +71,14 @@ def state(game_id):
             "timeline": events,
             **_summary(conn, game["id"] if game else None, segments, events),
         }
+        session = capture.current()
+        if game and session and session.game_id == game["id"] and session.mode == "live":
+            body["game"]["asr"] = session.asr
+        if segments:
+            originals = db.originals(conn, game["id"])
+            for item in body["segments"]:
+                if item["id"] in originals:
+                    item["originals"] = originals[item["id"]]
     return _dumps(body)
 
 

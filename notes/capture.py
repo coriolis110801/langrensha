@@ -5,7 +5,6 @@ import base64
 import json
 import os
 import queue
-import re
 import subprocess
 import threading
 import time
@@ -13,6 +12,7 @@ import wave
 from pathlib import Path
 
 from notes import db
+from notes.speech import correct_speech as _correct_speech
 
 ROOT = db.ROOT
 IDLE_SECONDS = 60
@@ -39,6 +39,7 @@ class Session:
         self.cancel = False
         self.error = None
         self.engine = None
+        self.asr = "sherpa"
         self.proc = None
         self.io_q = None
         self.turn = 0
@@ -231,6 +232,7 @@ def _thread_main(session):
     finally:
         _release_waiters(session)
         _release_proc(session)
+        session.engine = session.io_q = None
         session.done.set()
 
 
@@ -250,7 +252,7 @@ def _prepare(session):
         except OSError:
             session.error = "采集启动失败"
             return
-        session.io_q = queue.Queue()
+        session.io_q = queue.Queue(maxsize=2000)  # 两路各 20 秒，避免复听阻塞时无限积压。
         threading.Thread(target=_read_stdout, args=(session,), daemon=True).start()
         threading.Thread(target=_read_stderr, args=(session,), daemon=True).start()
         # 冷启动的失败进程可能超过 1 秒才退出，探测窗口内一旦退出就按退出码失败。
@@ -282,9 +284,7 @@ def _prepare(session):
             session.error = "缺少测试音频"
             return
     try:
-        from asr.engine import Engine
-
-        session.engine = Engine(path)
+        _load_engine(session, path)
     except ValueError as exc:
         session.error = str(exc)
         _release_proc(session)
@@ -304,6 +304,28 @@ def _prepare(session):
         _release_proc(session)
 
 
+def _load_engine(session, path):
+    from asr.engine import Engine
+
+    session.engine = Engine(path)
+    if session.mode == "live":
+        try:
+            from asr.para import Paraformer
+            session.engine.refiner = Paraformer(ROOT / ".models" / "para")
+            session.asr = "ready"
+        except Exception:
+            session.asr = "sherpa"
+
+
+def _enqueue(session, packet):
+    while not session.stop.is_set() and not session.done.is_set():
+        try:
+            session.io_q.put(packet, timeout=0.1)
+            return
+        except queue.Full:
+            continue
+
+
 def _read_stdout(session):
     try:
         stream = session.proc.stdout
@@ -313,12 +335,12 @@ def _read_stdout(session):
             if not line:
                 break
             if turn is not None and not session.hold:
-                session.io_q.put((turn, line))
+                _enqueue(session, (turn, line))
     except Exception:
         pass
     finally:
         try:
-            session.io_q.put(None)
+            _enqueue(session, None)
         except Exception:
             pass
 
@@ -482,14 +504,6 @@ def _flush_publish(session):
     publish(session, events)
 
 
-# 只处理新产生的实时转写。验人同音词需同时命中角色或时间及查验语境。
-_CHECK = re.compile(r"((?:预言家|昨晚|昨夜|昨天晚上|首夜)的?)(?:演员|艳人|演人|言人|燕人)(?=结果)")
-
-
-def _correct_speech(text):
-    return _CHECK.sub(r"\1验人", text.replace("大龙牌", "大狼牌"))
-
-
 def publish(session, events):
     if not events:
         return
@@ -504,19 +518,21 @@ def publish(session, events):
             source = event["source"]
             if not _allowed_source(session, game, source):
                 continue
-            text = event.get("text") or ""
-            if session.mode == "live":
-                text = _correct_speech(text)
+            raw = event.get("text") or ""
+            text = _correct_speech(raw) if session.mode == "live" else raw
             if event.get("final"):
-                finals.append((source, text))
+                if session.mode == "live":
+                    session.asr = event.get("asr", "sherpa")
+                finals.append((source, text, raw, session.asr))
                 interim[source] = ""
             else:
                 interim[source] = text
         if not finals:
             return
         with db.transaction(conn):
-            for source, text in finals:
-                db.append_final(conn, session.game_id, source, text)
+            for source, text, raw, backend in finals:
+                original = (backend, raw) if session.mode == "live" else None
+                db.append_final(conn, session.game_id, source, text, original=original)
 
 
 def _complete(session, error):

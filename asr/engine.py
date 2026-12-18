@@ -26,12 +26,14 @@ class _Lane:
         self.last_frame_ts = None
         self.samples = 0
         self.emitted = ""
+        self.pcm = []
 
 
 class Engine:
-    """调用方单线程使用。不保存波形。"""
+    """调用方单线程使用。可选本机复听只暂存当前段，不写入文件。"""
 
-    def __init__(self, model_dir):
+    def __init__(self, model_dir, *, refiner=None):
+        self.refiner = refiner
         path = Path(model_dir)
         if path.name != MODEL_NAME:
             raise ValueError(f"model_dir 必须名为 {MODEL_NAME}")
@@ -69,6 +71,8 @@ class Engine:
             lane.origin = ts
         lane.last_frame_ts = ts
         lane.samples += FRAME_SAMPLES
+        if self.refiner is not None:
+            lane.pcm.append(samples)
         lane.stream.accept_waveform(SAMPLE_RATE, samples)
         _drain(self._rec, lane)
         if lane.samples >= SEGMENT_SAMPLES:
@@ -99,7 +103,20 @@ class Engine:
             lane.stream.input_finished()
         _drain(self._rec, lane)
         text = self._rec.get_result(lane.stream)
+        # 不复听流式识别判空的段，避免静音幻觉。CTC 补尾的零不进入复听。
+        backend = "fallback"
+        try:
+            if self.refiner is not None and text.strip():
+                refined = self.refiner(np.concatenate(lane.pcm))
+                if isinstance(refined, str) and refined.strip():
+                    text, backend = refined.strip(), "paraformer"
+        except Exception:
+            pass  # 复听失败，仍发布本段已有的 Sherpa 终稿。
+        finally:
+            lane.pcm.clear()
         events = [_event(source, lane, text, True)] if text else []
+        if self.refiner is not None and events:
+            events[0]["asr"] = backend
         if tail:
             lane.stream = self._rec.create_stream()
         else:

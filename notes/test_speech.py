@@ -125,3 +125,67 @@ class SpeechTests(unittest.TestCase):
         for text in ("别人", "预言家验别人", "昨晚的演员表现很好", "演员结果", "预言家的演员",
                      "昨晚的别人结果", "大龙", "大狼牌", "昨夜验人结果"):
             self.assertEqual(capture._correct_speech(text), text)
+
+    def test_originals_are_local_only_and_survive_edit(self):
+        from notes import insights
+        self.action("start", consent=True)
+        session = capture.current()
+        self.assertEqual(self.state()["game"]["asr"], "sherpa")
+        self.assertIsNone(db.connect().execute("SELECT 1 FROM sqlite_master WHERE name='asr_originals'").fetchone())
+        capture.publish(session, [
+            dict(event("game", "二号发的不是查沙"), asr="paraformer"),
+            dict(event("game", "大龙牌"), asr="fallback"),
+            dict(event("mic", "别人的串音"), asr="paraformer"),
+        ])
+        self.assertEqual(self.state()["game"]["asr"], "fallback")
+        self.action("pause")
+        game, = self.state()["segments"]
+        self.assertEqual(game["text"], "二号发的不是查杀\n大狼牌")
+        self.assertEqual(game["originals"], [dict(asr="paraformer", text="二号发的不是查沙"),
+                                            dict(asr="fallback", text="大龙牌")])
+        for snapshot in (service.export_text(self.gid), insights._read(self.gid), insights._Input(self.gid).data):
+            self.assertNotIn("查沙", str(snapshot))
+            self.assertNotIn("串音", str(snapshot))
+            self.assertNotIn("originals", str(snapshot))
+            self.assertIn("查杀", str(snapshot))
+        self.action("edit", segment_id=game["id"], text="我没说大龙牌")
+        edited, = self.state()["segments"]
+        self.assertEqual(edited["text"], "我没说大龙牌")
+        self.assertEqual(edited["originals"], game["originals"])
+        self.assertIn("我没说大龙牌", str(insights._Input(self.gid).data))
+
+    def test_gaming_terms_keep_negation_and_seat_numbers(self):
+        examples = [
+            ("二号给四号发的是金水不是查沙", "二号给四号发的是金水不是查杀"),
+            ("五号是我昨晚救的饮水六号才是我的金水", "五号是我昨晚救的银水六号才是我的金水"),
+            ("一号不是奇迹伤人二号不是觉醒隐狼今天我投三号", "一号不是奇迹商人二号不是觉醒隐狼今天我投三号"),
+        ]
+        for heard, wanted in examples:
+            self.assertEqual(capture._correct_speech(heard), wanted)
+        for heard, wanted in [
+            ("镜子棉", "镜子面"), ("贫民", "平民"), ("艳人结果", "验人结果"),
+            ("金睡", "金水"), ("汗跳", "悍跳"), ("倒勾", "倒钩"), ("警灰流", "警徽流"),
+            ("推水了", "退水了"), ("狼吭", "狼坑"), ("魔境少女", "魔镜少女"),
+            ("觉醒银狼", "觉醒隐狼"), ("大龙牌", "大狼牌"),
+        ]:
+            with self.subTest(heard=heard):
+                self.assertEqual(capture._correct_speech("12号不是" + heard), "12号不是" + wanted)
+        for text in ("饮水机坏了", "七号别忘了饮水", "大龙不在", "这场奇迹伤人不浅",
+                     "别人不想查沙子", "今天没有演员", "不是我把警徽留给3号"):
+            self.assertEqual(capture._correct_speech(text), text)
+
+    @patch("asr.para.Paraformer")
+    @patch("asr.engine.Engine")
+    def test_optional_local_model_load(self, primary, refiner):
+        demo = capture.Session(self.gid, "demo")
+        capture._load_engine(demo, "mock")
+        refiner.assert_not_called()
+        session = capture.Session(self.gid, "live")
+        refiner.side_effect = ImportError("missing")
+        capture._load_engine(session, "mock")
+        self.assertIs(session.engine, primary.return_value)
+        self.assertEqual(session.asr, "sherpa")
+        refiner.side_effect = None
+        capture._load_engine(session, "mock")
+        self.assertEqual(session.asr, "ready")
+        self.assertIs(session.engine.refiner, refiner.return_value)
