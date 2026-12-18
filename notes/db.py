@@ -154,6 +154,13 @@ def _schema(conn):
     timeline.install(conn)
     archive.install(conn)
     boards.install(conn)
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS claim_versions (
+            game_id INTEGER NOT NULL, board TEXT NOT NULL, id INTEGER NOT NULL, rev INTEGER NOT NULL,
+            created_ms INTEGER NOT NULL, changed_ms INTEGER NOT NULL,
+            withdrawn INTEGER NOT NULL, claim TEXT NOT NULL,
+            PRIMARY KEY(game_id, board, id, rev), UNIQUE(id, rev)
+        )""")
 
 
 def _game(row):

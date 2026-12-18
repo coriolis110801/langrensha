@@ -4,7 +4,7 @@ import hashlib
 import json
 import threading
 
-from notes import archive, boards, capture, db, timeline, vision
+from notes import archive, boards, capture, claims, db, timeline, vision
 
 _action_lock = threading.Lock()
 
@@ -65,14 +65,20 @@ def state(game_id):
             "demo": bool(game and game["mode"] == "demo"),
             "error": game["error"] if game else "",
             "game": _game_json(game),
-            "board": boards.get(conn, game["id"] if game else None),
             "interim": _interim_json(game),
             "segments": [_segment_json(row) for row in segments],
             "games": [_game_brief(row) for row in games],
             "timeline": events,
-            **archive.summary(conn, game["id"] if game else None, segments, events),
+            **_summary(conn, game["id"] if game else None, segments, events),
         }
     return _dumps(body)
+
+
+def _summary(conn, gid, segments, events):
+    data = archive.summary(conn, gid, segments, events)
+    data["board"] = boards.get(conn, gid)
+    data.update(claims.summary(conn, gid, data["board"], data["players"]))
+    return data
 
 
 def export_text(game_id):
@@ -83,8 +89,7 @@ def export_text(game_id):
             raise db.ApiError("无此局", 404)
         segments = db.list_segments(conn, game_id)
         events = timeline.events(conn, game_id, db.now_ms())
-        data = archive.summary(conn, game_id, segments, events)
-        return _markdown(game, segments, data, boards.get(conn, game_id))
+        return _markdown(game, segments, _summary(conn, game_id, segments, events))
 
 
 def _op_new_game(payload, request_id, op, digest):
@@ -329,7 +334,22 @@ def _op_vote(payload, request_id, op, digest):
     return _save(request_id, op, digest, mutate)
 
 
+def _op_claim(payload, request_id, op, digest):
+    gid = _game_id(payload)
+    if not 1 <= gid <= 2**63 - 1:
+        raise db.ApiError("game_id 无效")
+
+    def mutate(conn):
+        claims.write(conn, gid, payload)
+        return Outcome(gid=gid)
+
+    return _save(request_id, op, digest, mutate)
+
+
 _OPS = {
+    "add_claim": _op_claim,
+    "edit_claim": _op_claim,
+    "withdraw_claim": _op_claim,
     "set_board": _op_board,
     "set_vote": _op_vote,
     "resolve_ballot": _op_vote,
@@ -640,7 +660,8 @@ def _interim_json(game):
     return {"mic": data.get("mic", ""), "game": data.get("game", "")}
 
 
-def _markdown(game, segments, data, board):
+def _markdown(game, segments, data):
+    board = data["board"]
     lines = ["演示" if game["mode"] == "demo" else f"第{game['id']}局", ""]
     label = board["name"] or ("暂不支持" if board["source"] == "unsupported" else "未确认")
     lines.extend([f"板名：{label}", ""])
@@ -659,4 +680,5 @@ def _markdown(game, segments, data, board):
         lines.append(f"手记：{segment['note']}")
         lines.append("")
     lines.append(archive.markdown(data, game["my_seat"]))
+    lines.extend(claims.markdown(data))
     return "\n".join(lines).rstrip() + "\n"
