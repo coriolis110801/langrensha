@@ -69,6 +69,14 @@ tesseract --list-langs
 
 **手动接管**。在「当前发言人」点座号，或按 `1`–`9`、`0`、`-`、`=` 依次选 1–12 号。快捷键要求笔记页在前台，焦点离开输入框、下拉框和弹窗。手动选座、修正进度、换天、换轮和暂停采集都会暂停识别，点「继续识别」恢复。切局、结束本局、隐藏页面或点「关闭」会关闭识别。
 
+### 板子笔记
+
+开启识别后，程序从游戏画面右上角读取板名。连续两帧一致才确认「12人镜隐迷踪」或「12人奇迹商人」。部分已知其他板子显示「暂不支持」，读不清或未收录时显示「未确认」。可在顶栏「修正板子」手动指定，选「恢复自动」后重新等两帧确认。换板会隐藏原板说法，切回原板可再查看。
+
+确认板名后，在「板子笔记」点「新增说法」，按发言内容手动填写。两板都能记「角色自称」。镜隐迷踪选「镜验」，记查验夜、目标和报出的具体身份。奇迹商人选「交易」，记商人、幸运儿、赠送夜、技能及使用情况。说法可修正或撤回，有效记录会关联到相关玩家，Markdown 导出保留修订与撤回历史。
+
+程序不会从画面或转写中自动提取说法。所有说法均待验证，核对提示不能用来判定身份。
+
 ### 采集与隐私
 
 **关闭识别不会停止录音，录音可能继续沿用最后的发言人。** 需要停录时点「暂停」或「结束本局」。要转写现场声音，先取得参与者同意，核对本人座位和当前发言人，勾选同意后点「开始采集」。未选座时游戏声音不送入转写，麦克风仍归本人。手动清空发言人前须暂停。已结束的转写段可改文字和手记，麦克风座位固定。演示新局只处理内置样音，不播放声音或采集现场。
@@ -81,8 +89,11 @@ tesseract --list-langs
 
 ```bash
 .venv/bin/python -m unittest notes.test_stage3 -v
+.venv/bin/python -m unittest notes.test_board_flow -v
 .venv/bin/python -m unittest notes.test_frames notes.test_speaker notes.test_vision notes.test_vision_flow notes.test_number notes.test_short_turns notes.test_number_flow notes.test_phases notes.test_ballots notes.test_timeline notes.test_archive notes.test_desk -v
 ```
+
+两板联调使用合成 OCR 文字框和模拟帧，验证双帧确认、手动纠正、说法归档、换局隔离及导出，无法据此估算实战识别准确率。
 
 ### 新增本机语音转写（可选）
 
