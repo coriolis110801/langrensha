@@ -1,0 +1,1015 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>发言笔记</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --paper: #f4efe4;
+      --paper-2: #ebe3d4;
+      --card: #fffaf3;
+      --ink: #2b261f;
+      --muted: #6e6458;
+      --line: #e0d3c0;
+      --green: #1d4334;
+      --green-2: #2f6a52;
+      --amber: #e2a322;
+      --amber-2: #a56d09;
+      --danger: #8d3b2e;
+    }
+    * { box-sizing: border-box; }
+    html, body { height: 100%; }
+    body {
+      margin: 0;
+      overflow: hidden;
+      color: var(--ink);
+      background:
+        radial-gradient(900px 280px at 0% -10%, #fffaf3, transparent 55%),
+        var(--paper);
+      font: 14px/1.45 "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", sans-serif;
+    }
+    button, select, textarea, input { font: inherit; color: inherit; }
+    button { cursor: pointer; }
+    button:disabled { opacity: 0.42; cursor: not-allowed; }
+    :focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
+    .app {
+      height: 100%;
+      display: grid;
+      grid-template-columns: 13.2rem minmax(0, 1fr);
+    }
+    aside, main { min-height: 0; overflow: auto; }
+    aside {
+      padding: 0.75rem 0.7rem 1rem;
+      background: rgba(255, 250, 243, 0.72);
+      border-right: 1px solid var(--line);
+    }
+    .brand { display: flex; gap: 0.45rem; align-items: center; margin: 0 0 0.7rem; }
+    .brand h1 {
+      margin: 0;
+      font: 600 1.05rem/1.2 "Songti SC", "STSong", "Noto Serif SC", serif;
+      letter-spacing: 0.04em;
+    }
+    .mark { width: 1.7rem; height: 1.7rem; flex: none; }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35rem;
+      min-height: 1.7rem;
+      padding: 0.15rem 0.55rem;
+      border-radius: 999px;
+      border: 1px solid var(--green);
+      color: var(--green);
+      font-weight: 650;
+      letter-spacing: 0.06em;
+    }
+    .badge .dot {
+      width: 0.45rem;
+      height: 0.45rem;
+      border-radius: 50%;
+      background: currentColor;
+    }
+    .badge.live, .badge.live.demo {
+      background: var(--green);
+      color: #f6f1e6;
+      border-color: var(--green);
+    }
+    .badge.live.demo { box-shadow: inset 0 -3px 0 var(--amber); }
+    .badge.live .dot { animation: pulse 1.4s ease-in-out infinite; }
+    .badge.paused, .badge.paused.demo {
+      background: var(--amber);
+      border-color: #c48a12;
+      color: #2b261f;
+    }
+    .badge.stopped, .badge.none {
+      background: var(--paper-2);
+      border-color: var(--line);
+      color: var(--muted);
+    }
+    @keyframes pulse {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.35; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .badge.live .dot { animation: none; }
+    }
+    .meta { margin: 0.55rem 0 0.35rem; color: var(--ink); font-weight: 600; }
+    .meta span { display: block; }
+    .hint, .keys { margin: 0.35rem 0; color: var(--muted); font-size: 12px; }
+    .banner {
+      margin: 0.4rem 0;
+      padding: 0.35rem 0.45rem;
+      border-radius: 8px;
+      background: #f8e6e1;
+      color: var(--danger);
+    }
+    .banner:empty { display: none; }
+    .note {
+      margin: 0.3rem 0;
+      color: var(--amber-2);
+      font-size: 12px;
+    }
+    .note:empty { display: none; }
+    section h2 {
+      margin: 0.75rem 0 0.35rem;
+      font-size: 12px;
+      font-weight: 650;
+      letter-spacing: 0.08em;
+      color: var(--green);
+    }
+    .seats {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 0.28rem;
+    }
+    .seat, .ghost, .act, .primary, .demo-btn {
+      appearance: none;
+      border-radius: 7px;
+      border: 1px solid var(--line);
+      background: var(--card);
+    }
+    .seat { padding: 0.22rem 0; }
+    .seat.on, .ghost.on {
+      background: var(--amber);
+      border-color: #c48a12;
+      font-weight: 700;
+    }
+    .ghost, .act, .primary, .demo-btn { width: 100%; margin-top: 0.35rem; padding: 0.32rem 0.4rem; }
+    .primary { background: var(--green); border-color: var(--green); color: #f6f1e6; font-weight: 650; }
+    .demo-btn { background: transparent; border-color: var(--green-2); color: var(--green); }
+    .check {
+      display: flex;
+      gap: 0.35rem;
+      align-items: flex-start;
+      margin-top: 0.45rem;
+      font-size: 12px;
+    }
+    .check input { margin-top: 0.15rem; accent-color: var(--green); }
+    label.field { display: block; margin-top: 0.35rem; font-size: 12px; color: var(--muted); }
+    select, textarea {
+      width: 100%;
+      margin-top: 0.2rem;
+      border: 1px solid var(--line);
+      border-radius: 7px;
+      background: var(--card);
+      padding: 0.28rem 0.35rem;
+    }
+    .export, .export:visited {
+      display: block;
+      margin-top: 0.45rem;
+      color: var(--green);
+      font-weight: 650;
+    }
+    main { padding: 0.75rem 0.85rem 1.2rem; }
+    .top { display: flex; flex-wrap: wrap; gap: 0.45rem 0.8rem; align-items: center; }
+    .top .meta { margin: 0; display: flex; gap: 0.7rem; flex-wrap: wrap; }
+    .top .meta span { display: inline; }
+    .live-text {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 0.5rem;
+      margin: 0.7rem 0;
+    }
+    .live-text article {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 0.55rem 0.65rem;
+      min-height: 5.2rem;
+    }
+    .live-text h2 { margin: 0; font-size: 12px; letter-spacing: 0.06em; color: var(--green); }
+    .who { margin: 0.15rem 0; color: var(--muted); font-size: 12px; }
+    .interim { margin: 0.2rem 0 0; white-space: pre-wrap; word-break: break-word; min-height: 1.4em; }
+    .turn { margin-top: 0.8rem; }
+    .turn h3 {
+      margin: 0;
+      position: sticky;
+      top: 0;
+      padding: 0.2rem 0;
+      background: linear-gradient(var(--paper), rgba(244, 239, 228, 0.92));
+      font-size: 13px;
+      color: var(--green);
+    }
+    .card {
+      margin: 0.4rem 0;
+      padding: 0.55rem 0.65rem;
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+    }
+    .card.game { box-shadow: inset 3px 0 0 var(--green); }
+    .card.mic { box-shadow: inset 3px 0 0 var(--amber); }
+    .card header, .times { display: flex; justify-content: space-between; gap: 0.4rem; flex-wrap: wrap; }
+    .card header strong { font-size: 13px; }
+    .times { margin: 0.25rem 0; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+    .final, .hand { margin: 0.2rem 0; white-space: pre-wrap; word-break: break-word; }
+    .hand { color: var(--muted); font-size: 13px; }
+    .linkish {
+      border: 0;
+      background: transparent;
+      color: var(--green);
+      padding: 0;
+      font-weight: 650;
+    }
+    .empty { color: var(--muted); }
+    dialog {
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      background: var(--card);
+      color: var(--ink);
+      width: min(26rem, calc(100vw - 1.5rem));
+      padding: 0.9rem 1rem 1rem;
+    }
+    dialog::backdrop { background: rgba(43, 38, 31, 0.35); }
+    dialog h3 { margin: 0 0 0.4rem; font-family: "Songti SC", "STSong", serif; }
+    .dlg-actions { display: flex; justify-content: flex-end; gap: 0.4rem; margin-top: 0.6rem; }
+    .dlg-actions button { min-width: 4.5rem; padding: 0.3rem 0.6rem; border-radius: 7px; border: 1px solid var(--line); background: var(--card); }
+    .dlg-actions .primary { background: var(--green); color: #f6f1e6; border-color: var(--green); }
+    @media (max-width: 720px) {
+      body { font-size: 13px; }
+      .app { grid-template-columns: 9.4rem minmax(0, 1fr); }
+      aside, main { padding-left: 0.5rem; padding-right: 0.5rem; }
+      .live-text { grid-template-columns: 1fr; }
+      .keys { display: none; }
+    }
+  </style>
+</head>
+<body data-csrf="{{ csrf_token }}">
+  <div class="app">
+    <aside>
+      <div class="brand">
+        <svg class="mark" viewBox="0 0 32 32" aria-hidden="true">
+          <rect width="32" height="32" rx="8" fill="#1d4334"/>
+          <path fill="#f6f0e6" d="M7 15.6 10.2 6.1 13.3 13.1 16 8.1 18.7 13.1 21.8 6.1 25 15.6c.5 6.3-2.5 10.7-9 10.7s-9.5-4.4-9-10.7z"/>
+          <circle cx="13" cy="16.3" r="1.15" fill="#1d4334"/>
+          <circle cx="19" cy="16.3" r="1.15" fill="#1d4334"/>
+          <path fill="#e2a322" d="M16 18.3 14.55 20.8h2.9z"/>
+        </svg>
+        <h1>发言笔记</h1>
+      </div>
+      <div id="badge" class="badge none" role="status"><span class="dot"></span><span id="badge-text">未开局</span></div>
+      <p class="meta" id="side-meta"><span>尚未开局</span></p>
+      <p id="action-error" class="banner" role="alert"></p>
+      <p id="aside-note" class="note"></p>
+
+      <section>
+        <h2 id="mine-label">我的座位</h2>
+        <div id="mine-seats" class="seats"></div>
+        <button type="button" id="btn-new" class="act">开新局</button>
+      </section>
+
+      <section>
+        <h2>当前发言人</h2>
+        <div id="speaker-seats" class="seats"></div>
+        <button type="button" id="clear-speaker" class="ghost">不指定</button>
+      </section>
+
+      <section>
+        <label class="check">
+          <input id="consent" type="checkbox">
+          <span>参与者已同意采集麦克风和游戏声音</span>
+        </label>
+        <button type="button" id="btn-start" class="primary">开始采集</button>
+        <button type="button" id="btn-pause" class="act">暂停</button>
+        <button type="button" id="btn-resume" class="act">恢复</button>
+        <button type="button" id="btn-day" class="act">下一天</button>
+        <button type="button" id="btn-round" class="act">下一轮</button>
+        <button type="button" id="btn-stop" class="act">结束本局</button>
+        <button type="button" id="btn-demo" class="demo-btn">演示新局</button>
+        <p class="hint">演示播放样例，不采集现场，不必勾选同意。</p>
+      </section>
+
+      <section>
+        <label class="field">历史对局
+          <select id="history"><option value="">最新一局</option></select>
+        </label>
+        <label class="field">按人筛选
+          <select id="filter">
+            <option value="all">全部座位</option>
+            <option value="1">座位 1</option>
+            <option value="2">座位 2</option>
+            <option value="3">座位 3</option>
+            <option value="4">座位 4</option>
+            <option value="5">座位 5</option>
+            <option value="6">座位 6</option>
+            <option value="7">座位 7</option>
+            <option value="8">座位 8</option>
+            <option value="9">座位 9</option>
+            <option value="10">座位 10</option>
+            <option value="11">座位 11</option>
+            <option value="12">座位 12</option>
+          </select>
+        </label>
+        <a id="export" class="export" href="/notes/export/">导出 Markdown</a>
+      </section>
+      <p class="keys">快捷键：1–9 座位 1–9，0 为 10，- 为 11，= 为 12。空格暂停或恢复，N 下一天，R 下一轮。页面在前台、且不在输入或弹窗中时生效。</p>
+    </aside>
+    <main id="board">
+      <div class="top">
+        <div id="badge-main" class="badge none" aria-hidden="true"><span class="dot"></span><span id="badge-main-text">未开局</span></div>
+        <p class="meta" id="top-meta"><span>第 — 天 · 第 — 轮</span><span>顺序 —</span></p>
+      </div>
+      <div class="live-text">
+        <article>
+          <h2>麦 · 临时</h2>
+          <p class="who" id="mic-who">我的座位 —</p>
+          <p class="interim" id="mic-interim"></p>
+        </article>
+        <article>
+          <h2>游戏 · 临时</h2>
+          <p class="who" id="game-who">未选择发言人</p>
+          <p class="interim" id="game-interim"></p>
+        </article>
+      </div>
+      <div id="timeline"></div>
+    </main>
+  </div>
+
+  <dialog id="editor" aria-labelledby="edit-title">
+    <h3 id="edit-title">修改发言</h3>
+    <label class="field">座位
+      <select id="edit-seat"></select>
+    </label>
+    <p id="seat-lock" class="hint" hidden>麦克风座位固定为我的座位，不能修改。</p>
+    <label class="field">终稿
+      <textarea id="edit-text" rows="4" spellcheck="false"></textarea>
+    </label>
+    <label class="field">手记
+      <textarea id="edit-note" rows="3" spellcheck="false"></textarea>
+    </label>
+    <div class="dlg-actions">
+      <button type="button" id="edit-cancel">取消</button>
+      <button type="button" id="edit-save" class="primary">保存</button>
+    </div>
+  </dialog>
+  <noscript><p class="banner">请启用 JavaScript 后再使用发言笔记。</p></noscript>
+
+  <script>
+    (function () {
+      var app = {
+        data: null,
+        viewId: null,
+        mySeatPick: null,
+        mySeatTouched: false,
+        filter: "all",
+        busy: false,
+        actionError: "",
+        historyKey: "",
+        timelineKey: "",
+        editorId: null
+      };
+      var epoch = 0;
+      var tail = Promise.resolve();
+      var seatKey = { "1": 1, "2": 2, "3": 3, "4": 4, "5": 5, "6": 6, "7": 7, "8": 8, "9": 9, "0": 10, "-": 11, "=": 12 };
+      var ridSeq = 0;
+
+      function csrfToken() {
+        return document.body.getAttribute("data-csrf") || "";
+      }
+
+      function game() {
+        return app.data && app.data.game;
+      }
+
+      function isDemo(row) {
+        return !!(row && (row.mode === "demo" || row.demo === true));
+      }
+
+      function games() {
+        return (app.data && app.data.games) || [];
+      }
+
+      function anyLive() {
+        return games().some(function (item) { return item.status === "live"; });
+      }
+
+      function liveElsewhere(id) {
+        return games().some(function (item) { return item.status === "live" && item.id !== id; });
+      }
+
+      function statusText(row) {
+        if (!row) return "未开局";
+        var demo = isDemo(row);
+        if (row.status === "live" && demo) return "演示中";
+        if (row.status === "live") return "实时";
+        if (row.status === "paused" && demo) return "演示暂停";
+        if (row.status === "paused") return "暂停";
+        if (row.status === "idle") return "待开始";
+        if (row.status === "stopped") return "已结束";
+        return "未知状态";
+      }
+
+      function pad(n) {
+        return String(n).padStart(2, "0");
+      }
+
+      function fmtDur(ms) {
+        if (ms == null) return "计时中";
+        var sec = ms / 1000;
+        if (sec < 60) return sec.toFixed(1) + " 秒";
+        var whole = Math.floor(sec);
+        return Math.floor(whole / 60) + " 分 " + (whole % 60) + " 秒";
+      }
+
+      function fmtWhen(ms) {
+        if (ms == null) return "—";
+        if (ms < 100000000000) {
+          var total = Math.floor(ms / 1000);
+          return "相对 " + Math.floor(total / 60) + ":" + pad(total % 60) + "." + String(ms % 1000).padStart(3, "0");
+        }
+        var date = new Date(ms);
+        return pad(date.getHours()) + ":" + pad(date.getMinutes()) + ":" + pad(date.getSeconds());
+      }
+
+      function fail(message) {
+        app.actionError = message || "";
+        paintError();
+      }
+
+      function paintError() {
+        var server = (app.data && app.data.error) || "";
+        var text = app.actionError || server;
+        document.getElementById("action-error").textContent = text;
+      }
+
+      function rid() {
+        ridSeq += 1;
+        return (Date.now().toString(36) + ridSeq.toString(36) + Math.random().toString(36).slice(2, 8)).slice(0, 64);
+      }
+
+      function run(task) {
+        var job = tail.then(function () {
+          app.busy = true;
+          paintControls();
+          return Promise.resolve().then(task).then(function () {
+            app.busy = false;
+            paintControls();
+          }, function () {
+            app.busy = false;
+            paintControls();
+            fail("操作未完成");
+          });
+        });
+        tail = job.then(function () {}, function () {});
+        return job;
+      }
+
+      function act(op, fields) {
+        epoch += 1;
+        var payload = { request_id: rid(), op: op };
+        Object.keys(fields).forEach(function (key) { payload[key] = fields[key]; });
+        return fetch("/notes/action/", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json", "X-CSRFToken": csrfToken() },
+          body: JSON.stringify(payload)
+        }).then(function (response) {
+          return response.json().catch(function () { return null; }).then(function (data) {
+            if (!response.ok || !data || data.ok !== true) {
+              fail((data && data.error) || "操作未完成");
+              return null;
+            }
+            app.actionError = "";
+            return data;
+          });
+        }).catch(function () {
+          fail("网络异常，请稍后重试");
+          return null;
+        });
+      }
+
+      function poll() {
+        var ticket = ++epoch;
+        var url = app.viewId == null ? "/notes/state/" : "/notes/state/?game_id=" + app.viewId;
+        return fetch(url, { credentials: "same-origin", headers: { "Accept": "application/json" } }).then(function (response) {
+          return response.json().catch(function () { return null; }).then(function (data) {
+            if (ticket !== epoch) return;
+            if (!response.ok || !data || data.ok !== true) {
+              fail((data && data.error) || "无法读取对局");
+              return;
+            }
+            app.data = data;
+            if (!app.mySeatTouched && app.mySeatPick == null && data.game) app.mySeatPick = data.game.my_seat;
+            paint();
+          });
+        }).catch(function () {
+          if (ticket !== epoch) return;
+          fail("网络异常，请稍后重试");
+        });
+      }
+
+      function setDisabled(id, disabled) {
+        document.getElementById(id).disabled = !!disabled;
+      }
+
+      function paintBadge(el, textEl, row) {
+        el.className = "badge " + (row ? row.status + (isDemo(row) ? " demo" : "") : "none");
+        textEl.textContent = statusText(row);
+      }
+
+      function currentSeq(row) {
+        var found = null;
+        ((app.data && app.data.segments) || []).forEach(function (seg) {
+          if (seg.day === row.day && seg.round === row.round) found = seg.seq;
+        });
+        return found;
+      }
+
+      function paintStatus() {
+        var row = game();
+        paintBadge(document.getElementById("badge"), document.getElementById("badge-text"), row);
+        paintBadge(document.getElementById("badge-main"), document.getElementById("badge-main-text"), row);
+        var seq = row ? currentSeq(row) : null;
+        document.getElementById("side-meta").textContent = row
+          ? "第 " + row.day + " 天 · 第 " + row.round + " 轮 · 我的座位 " + row.my_seat
+          : "尚未开局";
+        document.getElementById("top-meta").textContent = "";
+        var day = document.createElement("span");
+        day.textContent = row ? "第 " + row.day + " 天 · 第 " + row.round + " 轮" : "第 — 天 · 第 — 轮";
+        var order = document.createElement("span");
+        order.textContent = seq == null ? "顺序 —" : "顺序 " + seq;
+        var mine = document.createElement("span");
+        mine.textContent = row ? "我的座位 " + row.my_seat : "";
+        document.getElementById("top-meta").appendChild(day);
+        document.getElementById("top-meta").appendChild(order);
+        if (row) document.getElementById("top-meta").appendChild(mine);
+        document.getElementById("mine-label").textContent = row ? "新局我的座位" : "我的座位";
+        document.title = statusText(row) + " · 发言笔记";
+        var other = row ? games().find(function (item) { return item.status === "live" && item.id !== row.id; }) : games().find(function (item) { return item.status === "live"; });
+        document.getElementById("aside-note").textContent = other ? "第 " + other.id + " 局正在采集，可从历史对局打开。" : "";
+        paintError();
+      }
+
+      function paintSeats() {
+        var row = game();
+        var speaker = row ? row.selected_seat : null;
+        document.querySelectorAll("#mine-seats .seat").forEach(function (btn) {
+          var on = app.mySeatPick === Number(btn.dataset.seat);
+          btn.classList.toggle("on", on);
+          btn.setAttribute("aria-pressed", on ? "true" : "false");
+        });
+        document.querySelectorAll("#speaker-seats .seat").forEach(function (btn) {
+          var on = speaker === Number(btn.dataset.seat);
+          btn.classList.toggle("on", on);
+          btn.disabled = !row || row.status === "stopped";
+          btn.setAttribute("aria-pressed", on ? "true" : "false");
+        });
+        var clear = document.getElementById("clear-speaker");
+        clear.disabled = !row || row.status === "stopped";
+        clear.classList.toggle("on", !!(row && row.status !== "stopped" && row.selected_seat == null));
+      }
+
+      function paintControls() {
+        var row = game();
+        var status = row ? row.status : "";
+        var blocked = row ? liveElsewhere(row.id) : anyLive();
+        var idleLive = !!row && status === "idle" && (row.mode == null || row.mode === "live");
+        setDisabled("btn-new", app.busy || anyLive());
+        setDisabled("btn-start", app.busy || !idleLive || blocked);
+        setDisabled("btn-pause", app.busy || status !== "live");
+        setDisabled("btn-resume", app.busy || status !== "paused" || blocked);
+        setDisabled("btn-day", app.busy || !row || status === "stopped");
+        setDisabled("btn-round", app.busy || !row || status === "stopped");
+        setDisabled("btn-stop", app.busy || !row || status === "stopped");
+        setDisabled("btn-demo", app.busy || anyLive());
+        paintSeats();
+      }
+
+      function paintInterim() {
+        var row = game();
+        var interim = (app.data && app.data.interim) || { mic: "", game: "" };
+        var live = !!(row && row.status === "live");
+        document.getElementById("mic-who").textContent = row ? "座位 " + row.my_seat : "我的座位 —";
+        document.getElementById("game-who").textContent = row && row.selected_seat != null ? "座位 " + row.selected_seat : "未选择发言人";
+        document.getElementById("mic-interim").textContent = live ? (interim.mic || "正在听…") : "当前没有临时文字";
+        document.getElementById("game-interim").textContent = live ? (interim.game || (row.selected_seat == null ? "未选择发言人，不采集游戏路" : "正在听…")) : "当前没有临时文字";
+      }
+
+      function historyLabel(row) {
+        return "第" + row.id + "局 · " + statusText(row) + " · 座" + row.my_seat + " · 第" + row.day + "天" + row.round + "轮";
+      }
+
+      function renderHistory() {
+        var sel = document.getElementById("history");
+        if (document.activeElement === sel) return;
+        var key = JSON.stringify(games().map(function (row) {
+          return [row.id, row.status, row.day, row.round, row.demo, row.my_seat];
+        })) + "#" + (app.viewId == null ? "" : app.viewId);
+        if (key === app.historyKey) return;
+        app.historyKey = key;
+        var current = app.viewId == null ? "" : String(app.viewId);
+        sel.replaceChildren();
+        var latest = document.createElement("option");
+        latest.value = "";
+        latest.textContent = "最新一局";
+        sel.appendChild(latest);
+        games().forEach(function (row) {
+          var opt = document.createElement("option");
+          opt.value = String(row.id);
+          opt.textContent = historyLabel(row);
+          sel.appendChild(opt);
+        });
+        sel.value = current;
+      }
+
+      function el(tag, className, text) {
+        var node = document.createElement(tag);
+        if (className) node.className = className;
+        if (text != null) node.textContent = text;
+        return node;
+      }
+
+      function renderTimeline() {
+        var root = document.getElementById("timeline");
+        var row = game();
+        var segs = (app.data && app.data.segments) || [];
+        var key = JSON.stringify({
+          filter: app.filter,
+          id: row && row.id,
+          status: row && row.status,
+          segs: segs.map(function (seg) {
+            return [seg.id, seg.seat, seg.channel, seg.day, seg.round, seg.seq, seg.start_ms, seg.end_ms, seg.duration_ms, seg.text, seg.note];
+          })
+        });
+        if (key === app.timelineKey) return;
+        app.timelineKey = key;
+        var scroller = document.getElementById("board");
+        var top = scroller.scrollTop;
+        root.replaceChildren();
+        if (!row) {
+          root.appendChild(el("p", "empty", "还没有对局。先选择我的座位，再开局或开始演示。"));
+          return;
+        }
+        var shown = segs.filter(function (seg) {
+          return app.filter === "all" || seg.seat === Number(app.filter);
+        });
+        if (!shown.length) {
+          root.appendChild(el("p", "empty", app.filter === "all" ? "还没有发言。" : "该座位暂无发言。"));
+          return;
+        }
+        var last = "";
+        var group = null;
+        shown.forEach(function (seg) {
+          var head = "第 " + seg.day + " 天 · 第 " + seg.round + " 轮";
+          if (head !== last) {
+            last = head;
+            group = document.createElement("section");
+            group.className = "turn";
+            group.appendChild(el("h3", "", head));
+            root.appendChild(group);
+          }
+          group.appendChild(segmentCard(seg, row));
+        });
+        scroller.scrollTop = top;
+      }
+
+      function segmentCard(seg, row) {
+        var card = el("article", "card " + (seg.channel === "mic" ? "mic" : "game"));
+        var header = document.createElement("header");
+        var channel = seg.channel === "mic" ? "麦" : "游戏";
+        header.appendChild(el("strong", "", channel + " · 座位 " + seg.seat + " · 顺序 " + seg.seq));
+        if (seg.end_ms != null) {
+          var edit = el("button", "linkish", "修改");
+          edit.type = "button";
+          edit.addEventListener("click", function () { openEditor(seg); });
+          header.appendChild(edit);
+        }
+        card.appendChild(header);
+        var times = el("p", "times");
+        var open = seg.end_ms == null;
+        var dur = open && seg.start_ms > 100000000000 && row.status === "live" ? Math.max(0, Date.now() - seg.start_ms) : seg.duration_ms;
+        var durNode = el("span", "", "时长 " + fmtDur(dur));
+        if (open && seg.start_ms > 100000000000 && row.status === "live") durNode.dataset.start = String(seg.start_ms);
+        times.appendChild(el("span", "", "开始 " + fmtWhen(seg.start_ms)));
+        times.appendChild(el("span", "", open ? "结束 进行中" : "结束 " + fmtWhen(seg.end_ms)));
+        times.appendChild(durNode);
+        card.appendChild(times);
+        card.appendChild(el("p", "final", "终稿：" + (seg.text || "（空）")));
+        card.appendChild(el("p", "hand", "手记：" + (seg.note || "（空）")));
+        return card;
+      }
+
+      function tick() {
+        document.querySelectorAll("[data-start]").forEach(function (node) {
+          var start = Number(node.getAttribute("data-start"));
+          node.textContent = "时长 " + fmtDur(Math.max(0, Date.now() - start));
+        });
+      }
+
+      function syncExport() {
+        var link = document.getElementById("export");
+        var row = game();
+        link.href = row ? "/notes/export/?game_id=" + row.id : "/notes/export/";
+      }
+
+      function paint() {
+        paintStatus();
+        paintControls();
+        paintInterim();
+        renderHistory();
+        renderTimeline();
+        syncExport();
+      }
+
+      function buildSeats(id, onPick) {
+        var root = document.getElementById(id);
+        for (var i = 1; i <= 12; i += 1) {
+          var btn = el("button", "seat", String(i));
+          btn.type = "button";
+          btn.dataset.seat = String(i);
+          (function (seat) {
+            btn.addEventListener("click", function () { onPick(seat); });
+          })(i);
+          root.appendChild(btn);
+        }
+      }
+
+      function pickMine(seat) {
+        app.mySeatPick = seat;
+        app.mySeatTouched = true;
+        app.actionError = "";
+        paintSeats();
+        paintControls();
+        paintError();
+      }
+
+      function pickSpeaker(seat) {
+        var row = game();
+        if (!row) {
+          pickMine(seat);
+          return;
+        }
+        if (row.status === "stopped") {
+          fail("本局已结束，不能切换发言人");
+          return;
+        }
+        run(function () {
+          return act("select", { game_id: row.id, seat: seat }).then(function () { return poll(); });
+        });
+      }
+
+      function createGame() {
+        if (app.mySeatPick == null) {
+          fail("请先选择我的座位");
+          return;
+        }
+        if (anyLive()) {
+          fail("已有进行中的局");
+          return;
+        }
+        return act("new_game", { my_seat: app.mySeatPick }).then(function (created) {
+          if (!created) return poll();
+          app.viewId = created.game_id;
+          app.historyKey = "";
+          app.timelineKey = "";
+          return poll();
+        });
+      }
+
+      function startLive() {
+        var row = game();
+        if (!row) {
+          fail("请先开局");
+          return;
+        }
+        if (row.status !== "idle" || (row.mode != null && row.mode !== "live")) {
+          fail("当前状态不能开始采集");
+          return;
+        }
+        if (!document.getElementById("consent").checked) {
+          fail("请先勾选参与者同意");
+          return;
+        }
+        if (row.selected_seat == null) {
+          fail("请先选择当前发言人");
+          return;
+        }
+        if (liveElsewhere(row.id)) {
+          fail("已有进行中的局");
+          return;
+        }
+        return act("start", { game_id: row.id, consent: true }).then(function () { return poll(); });
+      }
+
+      function pause() {
+        var row = game();
+        if (!row || row.status !== "live") {
+          fail("当前不能暂停");
+          return;
+        }
+        return act("pause", { game_id: row.id }).then(function () { return poll(); });
+      }
+
+      function resume() {
+        var row = game();
+        if (!row || row.status !== "paused") {
+          fail("当前不能恢复");
+          return;
+        }
+        if (liveElsewhere(row.id)) {
+          fail("已有进行中的局");
+          return;
+        }
+        if (isDemo(row)) {
+          return act("start_demo", { game_id: row.id, consent: true }).then(function () { return poll(); });
+        }
+        if (!document.getElementById("consent").checked) {
+          fail("请先勾选参与者同意");
+          return;
+        }
+        if (row.selected_seat == null) {
+          fail("请先选择当前发言人");
+          return;
+        }
+        return act("resume", { game_id: row.id, consent: true }).then(function () { return poll(); });
+      }
+
+      function advance(op) {
+        var row = game();
+        if (!row || row.status === "stopped") {
+          fail("当前状态不能执行");
+          return;
+        }
+        return act(op, { game_id: row.id }).then(function () { return poll(); });
+      }
+
+      function stop() {
+        var row = game();
+        if (!row || row.status === "stopped") {
+          fail("当前状态不能执行");
+          return;
+        }
+        return act("stop", { game_id: row.id }).then(function () { return poll(); });
+      }
+
+      function demo() {
+        if (app.mySeatPick == null) {
+          fail("请先选择我的座位");
+          return;
+        }
+        if (anyLive()) {
+          fail("已有进行中的局");
+          return;
+        }
+        return act("new_game", { my_seat: app.mySeatPick }).then(function (created) {
+          if (!created) return poll();
+          app.viewId = created.game_id;
+          app.historyKey = "";
+          app.timelineKey = "";
+          return act("start_demo", { game_id: created.game_id, consent: true }).then(function () { return poll(); });
+        });
+      }
+
+      function openEditor(seg) {
+        app.editorId = seg.id;
+        var title = (seg.channel === "mic" ? "修改麦上终稿" : "修改游戏终稿") + " · 顺序 " + seg.seq;
+        document.getElementById("edit-title").textContent = title;
+        document.getElementById("edit-seat").value = String(seg.seat);
+        document.getElementById("edit-text").value = seg.text || "";
+        document.getElementById("edit-note").value = seg.note || "";
+        var mic = seg.channel === "mic";
+        document.getElementById("edit-seat").disabled = mic;
+        document.getElementById("seat-lock").hidden = !mic;
+        var dialog = document.getElementById("editor");
+        if (!dialog.open) dialog.showModal();
+      }
+
+      function readEditFields() {
+        var row = game();
+        if (!row || typeof app.editorId !== "number") {
+          fail("没有可修改的发言");
+          return null;
+        }
+        var seg = ((app.data && app.data.segments) || []).find(function (item) { return item.id === app.editorId; });
+        var fields = {
+          game_id: row.id,
+          segment_id: app.editorId,
+          text: document.getElementById("edit-text").value,
+          note: document.getElementById("edit-note").value
+        };
+        if (!seg || seg.channel !== "mic") {
+          var seat = Number(document.getElementById("edit-seat").value);
+          if (!Number.isInteger(seat) || seat < 1 || seat > 12) {
+            fail("座位须为 1–12 的整数");
+            return null;
+          }
+          fields.seat = seat;
+        }
+        return fields;
+      }
+
+      function saveEdit(fields) {
+        return act("edit", fields).then(function (result) {
+          if (!result) return poll();
+          var dialog = document.getElementById("editor");
+          if (dialog.open) dialog.close();
+          app.timelineKey = "";
+          return poll();
+        });
+      }
+
+      function onKey(event) {
+        if (!document.hasFocus() || document.hidden || event.repeat || event.isComposing) return;
+        if (event.metaKey || event.ctrlKey || event.altKey) return;
+        var dialog = document.getElementById("editor");
+        if (dialog.open) return;
+        var target = event.target;
+        if (target && target.closest && target.closest("input, textarea, select, [contenteditable='true']")) return;
+        var key = event.key;
+        if (target && target.closest && target.closest("button, a") && (key === " " || key === "Enter")) return;
+        var seat = seatKey[key];
+        if (seat) {
+          event.preventDefault();
+          pickSpeaker(seat);
+          return;
+        }
+        if (key === " ") {
+          var row = game();
+          if (!row || (row.status !== "live" && row.status !== "paused")) return;
+          event.preventDefault();
+          if (row.status === "live") run(pause);
+          else run(resume);
+          return;
+        }
+        var lower = key.toLowerCase();
+        if (lower === "n" || lower === "r") {
+          event.preventDefault();
+          run(function () { return advance(lower === "n" ? "next_day" : "next_round"); });
+        }
+      }
+
+      buildSeats("mine-seats", pickMine);
+      buildSeats("speaker-seats", function (seat) {
+        if (!game()) {
+          fail("请先开局");
+          return;
+        }
+        pickSpeaker(seat);
+      });
+      var editSeat = document.getElementById("edit-seat");
+      for (var n = 1; n <= 12; n += 1) {
+        var opt = document.createElement("option");
+        opt.value = String(n);
+        opt.textContent = String(n);
+        editSeat.appendChild(opt);
+      }
+      document.getElementById("btn-new").addEventListener("click", function () { run(createGame); });
+      document.getElementById("btn-start").addEventListener("click", function () { run(startLive); });
+      document.getElementById("btn-pause").addEventListener("click", function () { run(pause); });
+      document.getElementById("btn-resume").addEventListener("click", function () { run(resume); });
+      document.getElementById("btn-day").addEventListener("click", function () { run(function () { return advance("next_day"); }); });
+      document.getElementById("btn-round").addEventListener("click", function () { run(function () { return advance("next_round"); }); });
+      document.getElementById("btn-stop").addEventListener("click", function () { run(stop); });
+      document.getElementById("btn-demo").addEventListener("click", function () { run(demo); });
+      document.getElementById("clear-speaker").addEventListener("click", function () { pickSpeaker(null); });
+      document.getElementById("consent").addEventListener("change", function () {
+        app.actionError = "";
+        paintControls();
+        paintError();
+      });
+      document.getElementById("history").addEventListener("change", function (event) {
+        if (document.getElementById("editor").open) {
+          event.target.value = app.viewId == null ? "" : String(app.viewId);
+          fail("请先完成或取消正在修改的发言");
+          return;
+        }
+        app.viewId = event.target.value === "" ? null : Number(event.target.value);
+        app.historyKey = "";
+        app.timelineKey = "";
+        poll();
+      });
+      document.getElementById("filter").addEventListener("change", function (event) {
+        app.filter = event.target.value;
+        app.timelineKey = "";
+        renderTimeline();
+      });
+      document.getElementById("export").addEventListener("click", function (event) {
+        if (!game()) {
+          event.preventDefault();
+          fail("没有可导出的对局");
+        }
+      });
+      document.getElementById("edit-cancel").addEventListener("click", function () {
+        if (app.busy) return;
+        document.getElementById("editor").close();
+      });
+      document.getElementById("edit-save").addEventListener("click", function () {
+        var fields = readEditFields();
+        if (!fields) return;
+        run(function () { return saveEdit(fields); });
+      });
+      document.addEventListener("keydown", onKey);
+      window.setInterval(tick, 250);
+      function loop() {
+        poll().then(function () { window.setTimeout(loop, 1000); }, function () { window.setTimeout(loop, 1000); });
+      }
+      document.addEventListener("visibilitychange", function () {
+        if (!document.hidden) poll();
+      });
+      paint();
+      loop();
+    })();
+  </script>
+</body>
+</html>

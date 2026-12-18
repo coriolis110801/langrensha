@@ -17,7 +17,6 @@ import django
 django.setup()
 
 from django.middleware.csrf import _get_new_csrf_string
-from django.template import TemplateDoesNotExist
 from django.test import Client
 
 
@@ -149,10 +148,10 @@ class NotesTest(unittest.TestCase):
         )
         self.assertEqual(remote.status_code, 403)
         self.assertEqual(remote.json()["error"], "仅限本机")
-        with self.assertRaises(TemplateDoesNotExist):
-            self.client.get("/notes/")
-        with self.assertRaises(TemplateDoesNotExist):
-            self.client.get("/notes/", REMOTE_ADDR="::1")
+        page = self.client.get("/notes/")
+        self.assertEqual(page.status_code, 200)
+        page_v6 = self.client.get("/notes/", REMOTE_ADDR="::1")
+        self.assertEqual(page_v6.status_code, 200)
         empty = self.state()
         self.assertEqual(
             empty,

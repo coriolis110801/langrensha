@@ -151,4 +151,6 @@ Desktop.ini
 # Project specific
 *.db
 *.sqlite
-*.sqlite3 
+*.sqlite3
+/.notes/
+/.models/
