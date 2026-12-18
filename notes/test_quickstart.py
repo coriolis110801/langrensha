@@ -27,7 +27,7 @@ CONTROLS = "".join([
 class QuickstartTests(unittest.TestCase):
     def test_disclosure(self):
         notice = PAGE.split('id="quick-notice"')[1].split('id="btn-new"')[0]
-        for text in ("参与者同意", "麦克风和游戏声音", "转写", "MiniMax", "消耗额度"):
+        for text in ("参与者同意", "麦克风和游戏声音", "转写", "MiniMax ASR", "发言音频", "出境", "M4", "消耗额度"):
             self.assertIn(text, notice)
         self.assertNotIn('type="checkbox"', PAGE)
         self.assertIn('disabled>一键开局', PAGE)
@@ -44,18 +44,26 @@ class QuickstartTests(unittest.TestCase):
           addEventListener:(name,fn)=>events[name]=fn};
         const window = {addEventListener(){}}, setTimeout = () => 0, clearTimeout = () => {};
         const paintSeats = () => {}, paint = () => paintControls();
-        let row, frame, failOp, hold, count = 0;
+        let row, frame, failOp, hold, count = 0, lastStateHeaders;
         const fetch = async (url, opts) => {
           const body = JSON.parse(opts.body || "{}"), op = body.op;
           if (op) calls.push(body);
           if (op && op === failOp) return {ok:false,status:400,json:async()=>({error:"模拟失败"})};
           let data = {ok:true};
-          if (!op) Object.assign(data,{game:row,games:row?[row]:[]});
+          if (!op) {
+            lastStateHeaders = opts.headers;
+            Object.assign(data,{game:row,games:row?[row]:[]});
+          }
           if (op==="new_game"){
             if (hold) await hold;
             row = {id:++count,status:"idle",selected_seat:null};
             data.game_id = row.id;
+            if (body.review_audio) {
+              data.review_token = "secret-" + row.id;
+              row.review = {status:"waiting",pending:0};
+            }
           }
+          if (op==="review_off" && row?.id===body.game_id) delete row.review;
           if (["number","reuse","enable"].includes(op))
             Object.assign(data,{token:"mock",game_id:row.id,demo:false});
           if (op==="tick") {
@@ -81,6 +89,9 @@ class QuickstartTests(unittest.TestCase):
           await Promise.all([click("new"),click("new")]);
           await click("new");
           assert.equal(ops("new_game").length,1);
+          assert.equal(ops("new_game")[0].review_audio,true);
+          assert.equal(lastStateHeaders["X-Review-Token"],"secret-1");
+          assert.equal(byId("review-off").hidden,false);
           assert.equal(ops("number").length,1);
           assert.equal(ops("inspect").length,1);
           assert.deepEqual(ops("enable"),[{op:"enable",game_id:1,consent:true}]);
@@ -109,6 +120,11 @@ class QuickstartTests(unittest.TestCase):
           assert.doesNotMatch(byId("start-hint").textContent,/尚未录音/);
           assert.equal(ops("start")[0].game_id,1);
           assert.equal(ops("start")[0].consent,true);
+          assert.equal(ops("start")[0].review_token,"secret-1");
+          assert.equal(ops("start")[0].review_audio,true);
+          await byId("review-off").onclick();
+          assert.equal(ops("review_off").length,1);
+          assert.equal(byId("review-off").hidden,true);
           assert.equal(ops("select").length,0);
           click("pause");
           await tail;
@@ -116,6 +132,8 @@ class QuickstartTests(unittest.TestCase):
           await click("resume");
           assert.equal(ops("resume").length,1);
           assert.equal(ops("resume")[0].consent,true);
+          assert.equal(ops("resume")[0].review_audio,undefined);
+          assert.equal(ops("resume")[0].review_token,undefined);
           click("pause");
           await tail;
           row = {...row,selected_seat:null};
@@ -166,6 +184,17 @@ class QuickstartTests(unittest.TestCase):
           assert.equal(voiceWait,null);
           assert.equal(ops("start").length,2);
           assert.match(byId("action-error").textContent,/模拟失败/);
+          failOp = null;
+          await click("new");
+          assert.ok(voiceWait);
+          const nOff = ops("review_off").length;
+          document.hidden = true;
+          events.visibilitychange();
+          await settle();
+          assert.equal(ops("review_off").length,nOff+1);
+          assert.equal(voiceWait,null);
+          await poll();
+          assert.equal(lastStateHeaders["X-Review-Token"],undefined);
         })().catch(e=>{console.error(e);process.exitCode=1});
         """
         subprocess.run(["node"], input=before + CONTROLS + after, text=True, check=True, timeout=10)

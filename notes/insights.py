@@ -8,7 +8,7 @@ import secrets
 import threading
 from time import monotonic
 
-from notes import db, deduce, evidence, minimax, patterns, service
+from notes import db, deduce, evidence, minimax, patterns, review, service
 
 _INTERVAL = 15
 _IDLE = 120
@@ -50,7 +50,8 @@ def _read(gid):
     with db.lock:
         conn = db.connect()
         game = _latest(conn, gid)
-        segments = db.list_segments(conn, gid)
+        waiting = review.pending(gid)
+        segments = [s for s in db.list_segments(conn, gid) if s["id"] not in waiting]
         summary = service._summary(conn, gid, [], [])
     return dict(game=game, segments=segments, votes=summary["votes"],
                 claims=summary["claims"], board=summary["board"])

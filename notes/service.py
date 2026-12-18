@@ -4,7 +4,7 @@ import hashlib
 import json
 import threading
 
-from notes import archive, boards, capture, claims, db, timeline, vision
+from notes import archive, boards, capture, claims, db, review, timeline, vision
 
 _action_lock = threading.Lock()
 
@@ -27,6 +27,12 @@ def handle(payload):
     except db.ApiError as exc:
         return exc.status, _fail(exc.message)
     digest = _digest(payload)
+    # 复核停用不等待采集启动或换座清流，凭证与队列只由 db.lock 保护。
+    if op == "review_off":
+        try:
+            return _op_review_off(payload, request_id, op, digest)
+        except db.ApiError as exc:
+            return exc.status, _fail(exc.message)
     with _action_lock:
         try:
             hit = _peek(request_id, op, digest)
@@ -47,7 +53,7 @@ def handle(payload):
             )
 
 
-def state(game_id):
+def state(game_id, review_token=None):
     capture.touch()
     with db.lock:
         conn = db.connect()
@@ -72,6 +78,10 @@ def state(game_id):
             **_summary(conn, game["id"] if game else None, segments, events),
         }
         session = capture.current()
+        if game:
+            review_state = review.status(game["id"], review_token)
+            if review_state:
+                body["game"]["review"] = review_state
         if game and session and session.game_id == game["id"] and session.mode == "live":
             body["game"]["asr"] = session.asr
         if segments:
@@ -110,6 +120,25 @@ def _op_new_game(payload, request_id, op, digest):
         if previous:
             timeline.close(conn, previous["id"], db.now_ms())
         return Outcome(gid=db.insert_game(conn, my_seat, db.now_ms()))
+
+    status, body = _save(request_id, op, digest, mutate)
+    if status == 200:
+        with db.lock:
+            review.stop()
+            if payload.get("review_audio") is True:
+                data = json.loads(body)
+                # 仅首次建局响应返回凭证，不将其写入幂等记录。
+                data["review_token"] = review.issue(data["game_id"])
+                body = _dumps(data)
+    return status, body
+
+
+def _op_review_off(payload, request_id, op, digest):
+    gid = _game_id(payload)
+
+    def mutate(conn):
+        review.stop(gid)
+        return Outcome(gid=gid)
 
     return _save(request_id, op, digest, mutate)
 
@@ -210,7 +239,8 @@ def _op_start(payload, request_id, op, digest):
     _consent(payload)
     game_id = _game_id(payload)
     _require_startable(game_id, kind="start")
-    return _launch(game_id, "start", request_id, op, digest, default_seat=False)
+    token = payload.get("review_token") if payload.get("review_audio") is True else None
+    return _launch(game_id, "start", request_id, op, digest, default_seat=False, review_token=token)
 
 
 def _op_start_demo(payload, request_id, op, digest):
@@ -296,6 +326,7 @@ def _op_edit(payload, request_id, op, digest):
             f"UPDATE segments SET {', '.join(assignments)} WHERE id=?",
             values,
         )
+        review.edited(game_id, segment_id)
         return Outcome(gid=game_id)
 
     return _save(request_id, op, digest, mutate)
@@ -355,6 +386,7 @@ def _op_claim(payload, request_id, op, digest):
 
 
 _OPS = {
+    "review_off": _op_review_off,
     "add_claim": _op_claim,
     "edit_claim": _op_claim,
     "withdraw_claim": _op_claim,
@@ -375,7 +407,7 @@ _OPS = {
 }
 
 
-def _launch(game_id, kind, request_id, op, digest, *, default_seat):
+def _launch(game_id, kind, request_id, op, digest, *, default_seat, review_token=None):
     try:
         session = capture.begin(game_id, "demo" if kind == "demo" else "live")
     except db.ApiError as exc:
@@ -395,6 +427,8 @@ def _launch(game_id, kind, request_id, op, digest, *, default_seat):
         raise
     if status == 200:
         capture.bind(session)
+        with db.lock:
+            review.activate(session, review_token)
         capture.arm(session)
     else:
         capture.abort(session)

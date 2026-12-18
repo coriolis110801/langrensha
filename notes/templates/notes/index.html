@@ -282,7 +282,7 @@
       <section>
         <h2 id="mine-label">我的座位</h2>
         <div id="mine-seats" class="seats"></div>
-        <p id="quick-notice" class="hint">请先取得参与者同意。开局会识别画面，确认发言人后转写麦克风和游戏声音。M4 会经 Mac mini 将本局已结束的转写（含本人）、票型、板子和玩家说法发给 MiniMax，自动更新会消耗额度。</p>
+        <p id="quick-notice" class="hint">请先取得参与者同意。点击即授权本局识别画面、转写麦克风和游戏声音，并经 Mac mini 将已确认归属的发言音频（含本人）发给 MiniMax ASR 复核，已结束的转写、票型、板子和玩家说法发给 M4 分析。音频和文字会出境，调用会消耗额度。</p>
         <button type="button" id="btn-new" class="primary" aria-describedby="quick-notice" disabled>一键开局</button>
       </section>
 
@@ -293,6 +293,8 @@
         <p id="start-hint" class="hint" role="status"></p>
         <p id="asr-status" class="hint" role="status"></p>
         <button type="button" id="btn-cancel-wait" class="act" hidden>取消等待</button>
+        <p id="review-status" class="hint" role="status"></p>
+        <button type="button" id="review-off" class="act" hidden>停止云端语音复核</button>
         <button type="button" id="analysis-quick" class="primary" aria-describedby="quick-notice" disabled>开启 M4 分析</button>
         <button type="button" id="analysis-quick-stop" class="act" hidden>关闭 M4 分析</button>
         <p class="hint" id="analysis-quick-status" role="status"></p>
@@ -588,7 +590,7 @@
 
       const v = name => document.getElementById("vision-" + name);
       let session = null, pending = null, nextFrame, nextInspect;
-      let opening = null, voiceWait = null;
+      let opening = null, voiceWait = null, reviewGrant = null;
       let inspecting = false;
 
       function stopFrames() {
@@ -653,13 +655,20 @@
         });
       }
 
+      function stopReview(gid = reviewGrant?.id) {
+        reviewGrant = null;
+        if (gid) return act("review_off", { game_id: gid });
+      }
+
       function cancelVoice() {
         if (!voiceWait) return;
+        if (voiceWait.automatic) stopReview();
         voiceWait = null;
         paintControls();
       }
 
       function closeVision(message = "") {
+        stopReview();
         cancelVoice();
         stopFrames();
         const old = session;
@@ -752,11 +761,11 @@
       function act(op, fields) {
         if (op === "new_game" || op === "stop") { stopAnalysis(); closeVision(); }
         if (["select", "pause", "next_day", "next_round", "set_context"].includes(op)) suspendVision();
-        epoch += 1;
+        if (op !== "review_off") epoch += 1;
         var payload = { request_id: rid(), op: op };
         Object.keys(fields).forEach(function (key) { payload[key] = fields[key]; });
         return fetch("/notes/action/", {
-          method: "POST",
+          method: "POST", keepalive: op === "review_off",
           credentials: "same-origin",
           headers: { "Content-Type": "application/json", "X-CSRFToken": csrfToken() },
           body: JSON.stringify(payload)
@@ -766,7 +775,7 @@
               fail((data && data.error) || "操作未完成");
               return null;
             }
-            app.actionError = "";
+            if (op !== "review_off") app.actionError = "";
             return data;
           });
         }).catch(function () {
@@ -779,7 +788,10 @@
         var ticket = ++epoch;
         const current = () => ticket === epoch && (!origin || origin === session);
         var url = app.viewId == null ? "/notes/state/" : "/notes/state/?game_id=" + app.viewId;
-        const request = fetch(url, { credentials: "same-origin", headers: { "Accept": "application/json" } }).then(function (response) {
+        const headers = { "Accept": "application/json" };
+        if (!document.hidden && reviewGrant && reviewGrant.id === app.viewId)
+          headers["X-Review-Token"] = reviewGrant.token;
+        const request = fetch(url, { credentials: "same-origin", headers }).then(function (response) {
           return response.json().catch(function () { return null; }).then(function (data) {
             if (!current()) return;
             if (!response.ok || !data || data.ok !== true) {
@@ -789,6 +801,7 @@
             const previous = game();
             app.data = data;
             var gid = data.game ? data.game.id : null;
+            if (reviewGrant && (gid !== reviewGrant.id || !data.game?.review)) reviewGrant = null;
             if ((previous?.id ?? null) !== gid || (previous?.status !== "stopped" && data.game?.status === "stopped") ||
                 (analyst?.gid && !canRecognize())) stopAnalysis();
             if (session && (!canRecognize() || session.id !== gid)) closeVision();
@@ -899,6 +912,13 @@
         var hasSeat = !!(row && row.selected_seat != null);
         var canStart = hasSeat || canRecognize();
         var demoRow = isDemo(row);
+        const review = row?.review;
+        byId("review-off").hidden = !review;
+        byId("review-status").textContent = review ? ({
+          waiting: "云端复核等待发言", active: "云端复核已开启", reviewed: "上条已复核",
+          check: "上条有差异，保留本机稿", local: "上条复核未完成，保留本机稿"
+        }[review.status] + (review.pending ? " · 待复核 " + review.pending + " 条" : "")) :
+          status === "live" && !demoRow ? "云端语音复核已关闭" : "";
         setDisabled("btn-new", opening || voiceWait || app.busy || anyLive() || !hasMine);
         byId("btn-start").hidden = !!voiceWait || status === "live" || status === "paused";
         byId("btn-pause").hidden = status !== "live";
@@ -1512,9 +1532,14 @@
         if (seg.originals?.length) {
           const sources = { paraformer: "Paraformer", fallback: "Sherpa 回退", sherpa: "Sherpa" };
           const details = el("details");
-          details.append(el("summary", "hint", "核对纠词前原文 · " + sources[seg.originals.at(-1).asr]));
-          for (const line of seg.originals)
+          const last = seg.originals.at(-1);
+          details.append(el("summary", "hint", "核对纠词前原文 · " +
+            (last.review?.accepted ? "MiniMax ASR" : sources[last.asr])));
+          for (const line of seg.originals) {
             details.append(el("p", "final", sources[line.asr] + " · " + line.text));
+            if (line.review) details.append(el("p", "final", "MiniMax ASR · " +
+              (line.review.accepted ? "复核采用" : "有差异，保留本机稿") + " · " + line.review.text));
+          }
           card.appendChild(details);
         }
         card.appendChild(el("p", "hand", "手记：" + (seg.note || "（空）")));
@@ -1591,15 +1616,18 @@
         let gid;
         try {
           await run(async () => {
-            const created = await act("new_game", { my_seat: seat });
+            const created = await act("new_game", { my_seat: seat, review_audio: true });
             if (!created || intent.cancelled) return poll();
             gid = app.viewId = created.game_id;
+            if (created.review_token) reviewGrant = { id: gid, token: created.review_token };
             app.historyKey = app.timelineKey = "";
             await poll();
           });
           if (!gid || intent.cancelled || document.hidden) return;
-          if (!canRecognize() || game().id !== gid || game().status !== "idle")
+          if (!canRecognize() || game().id !== gid || game().status !== "idle") {
+            stopReview();
             return fail("已开局，未能确认本局状态。请核对后分别开启识别、转写和分析。");
+          }
           beginAnalysis(false);
           await requestVoice("start", true);
         } finally {
@@ -1616,7 +1644,7 @@
         if (op === "resume" && isDemo(row))
           return run(() => act("start_demo", { game_id: row.id, consent: true }).then(() => poll()));
         if (isDemo(row)) return;
-        const wait = voiceWait = { id: row.id, status: row.status, op };
+        const wait = voiceWait = { id: row.id, status: row.status, op, automatic: newGame };
         if (!newGame && row.selected_seat != null) return submitVoice();
         paintControls();
         // 旧局或暂停前的请求可能还没返回，等它释放识别通道再启动本局。
@@ -1637,7 +1665,10 @@
               liveElsewhere(wait.id) || (state && (state !== session || state.id !== wait.id || !canRecognize())))
             return cancelVoice();
           voiceWait = null;
-          await act(wait.op, { game_id: wait.id, consent: true });
+          const fields = { game_id: wait.id, consent: true };
+          if (state && wait.automatic && reviewGrant?.id === wait.id)
+            Object.assign(fields, { review_audio: true, review_token: reviewGrant.token });
+          if (!await act(wait.op, fields)) stopReview();
           await poll();
         });
       }
@@ -1793,6 +1824,10 @@
       document.getElementById("btn-demo").addEventListener("click", function () { run(demo); });
       document.getElementById("clear-speaker").addEventListener("click", function () { pickSpeaker(null); });
       byId("btn-cancel-wait").onclick = cancelVoice;
+      byId("review-off").onclick = async () => {
+        await stopReview(game()?.id);
+        await poll();
+      };
       document.getElementById("history").addEventListener("change", function (event) {
         if (document.getElementById("editor").open) {
           event.target.value = app.viewId == null ? "" : String(app.viewId);

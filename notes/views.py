@@ -65,7 +65,7 @@ def state(request):
         return _denied()
     try:
         game_id = _query_game_id(request, required=False)
-        body = service.state(game_id)
+        body = service.state(game_id, request.headers.get("X-Review-Token"))
     except db.ApiError as exc:
         return _json(service._fail(exc.message), exc.status)
     return _json(body)

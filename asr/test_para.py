@@ -41,6 +41,19 @@ class ParaTests(unittest.TestCase):
         self.assertEqual(e._lanes["game"].pcm, [])
         self.assertEqual(e.flush(), [])
 
+    def test_review_receives_only_real_frames_while_authorized(self):
+        engine = self.engine
+        engine.review_audio = True
+        pair = [frame("game", 0, -1000), frame("game", 20, 500)]
+        for item in pair:
+            self.assertNotIn("review_pcm", str(engine.feed(item)))
+        event, = engine.flush()
+        self.assertEqual(event["review_pcm"], b"".join(base64.b64decode(item["pcm"]) for item in pair))
+        engine.feed(frame("game", 40))
+        engine.review_audio = False
+        self.assertNotIn("review_pcm", engine.flush()[0])
+        self.assertEqual(engine._lanes["game"].pcm, [])
+
     def test_maximum_duration_and_empty_output(self):
         self.refine.return_value = ""
         for i in range(SEGMENT_SAMPLES // FRAME_SAMPLES):

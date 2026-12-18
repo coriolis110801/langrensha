@@ -11,7 +11,7 @@ import time
 import wave
 from pathlib import Path
 
-from notes import db
+from notes import db, review
 from notes.speech import correct_speech as _correct_speech
 
 ROOT = db.ROOT
@@ -73,6 +73,7 @@ def arm(session):
 
 def clear_if(game_id):
     global _session
+    review.stop(game_id)
     if _session is not None and _session.game_id == game_id:
         _session = None
 
@@ -515,6 +516,7 @@ def publish(session, events):
         interim = db.interims.setdefault(session.game_id, {"mic": "", "game": ""})
         finals = []
         for event in events:
+            pcm = event.pop("review_pcm", None)
             source = event["source"]
             if not _allowed_source(session, game, source):
                 continue
@@ -523,16 +525,21 @@ def publish(session, events):
             if event.get("final"):
                 if session.mode == "live":
                     session.asr = event.get("asr", "sherpa")
-                finals.append((source, text, raw, session.asr))
+                finals.append((source, text, raw, session.asr, pcm))
                 interim[source] = ""
             else:
                 interim[source] = text
         if not finals:
             return
+        jobs = []
         with db.transaction(conn):
-            for source, text, raw, backend in finals:
+            for source, text, raw, backend, pcm in finals:
                 original = (backend, raw) if session.mode == "live" else None
-                db.append_final(conn, session.game_id, source, text, original=original)
+                ids = db.append_final(conn, session.game_id, source, text, original=original)
+                if pcm and original:
+                    jobs.append((source, ids, pcm))
+        for source, ids, pcm in jobs:
+            review.enqueue(session, game, source, ids, pcm)
 
 
 def _complete(session, error):

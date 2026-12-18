@@ -32,6 +32,8 @@ class _Lane:
 class Engine:
     """调用方单线程使用。可选本机复听只暂存当前段，不写入文件。"""
 
+    review_audio = False
+
     def __init__(self, model_dir, *, refiner=None):
         self.refiner = refiner
         path = Path(model_dir)
@@ -71,7 +73,7 @@ class Engine:
             lane.origin = ts
         lane.last_frame_ts = ts
         lane.samples += FRAME_SAMPLES
-        if self.refiner is not None:
+        if self.refiner is not None or self.review_audio:
             lane.pcm.append(samples)
         lane.stream.accept_waveform(SAMPLE_RATE, samples)
         _drain(self._rec, lane)
@@ -105,9 +107,12 @@ class Engine:
         text = self._rec.get_result(lane.stream)
         # 不复听流式识别判空的段，避免静音幻觉。CTC 补尾的零不进入复听。
         backend = "fallback"
+        samples = None
         try:
-            if self.refiner is not None and text.strip():
-                refined = self.refiner(np.concatenate(lane.pcm))
+            if lane.pcm and text.strip():
+                samples = np.concatenate(lane.pcm)
+            if self.refiner is not None and samples is not None:
+                refined = self.refiner(samples)
                 if isinstance(refined, str) and refined.strip():
                     text, backend = refined.strip(), "paraformer"
         except Exception:
@@ -117,6 +122,8 @@ class Engine:
         events = [_event(source, lane, text, True)] if text else []
         if self.refiner is not None and events:
             events[0]["asr"] = backend
+        if self.review_audio and samples is not None and events:
+            events[0]["review_pcm"] = (samples * 32768).astype("<i2").tobytes()
         if tail:
             lane.stream = self._rec.create_stream()
         else:

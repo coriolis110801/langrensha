@@ -330,19 +330,29 @@ def append_final(conn, game_id, source, text, *, original=None):
             id INTEGER PRIMARY KEY, segment_id INTEGER NOT NULL,
             backend TEXT NOT NULL, raw_text TEXT NOT NULL)""")
         conn.execute("CREATE INDEX IF NOT EXISTS asr_by_segment ON asr_originals(segment_id)")
-        conn.execute("INSERT INTO asr_originals(segment_id, backend, raw_text) VALUES (?, ?, ?)",
-                     (row["id"], *original))
+        added = conn.execute("INSERT INTO asr_originals(segment_id, backend, raw_text) VALUES (?, ?, ?)",
+                             (row["id"], *original))
+        return row["id"], added.lastrowid
 
 
 def originals(conn, game_id):
     """仅供本地时间线核对。分析、导出与普通段查询不关联原文表。"""
     result = {}
     if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='asr_originals'").fetchone():
+        reviews = {}
+        if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='asr_reviews'").fetchone():
+            reviews = {r["original_id"]: dict(text=r["raw_text"], accepted=bool(r["accepted"]))
+                       for r in conn.execute("""
+                           SELECT r.* FROM asr_reviews r JOIN asr_originals o ON o.id=r.original_id
+                           JOIN segments s ON s.id=o.segment_id WHERE s.game_id=?""", (game_id,))}
         for row in conn.execute("""
-            SELECT o.segment_id, o.backend, o.raw_text FROM segments AS s
+            SELECT o.id, o.segment_id, o.backend, o.raw_text FROM segments AS s
             JOIN asr_originals AS o ON o.segment_id=s.id WHERE s.game_id=? ORDER BY o.id
         """, (game_id,)):
-            result.setdefault(row["segment_id"], []).append(dict(asr=row["backend"], text=row["raw_text"]))
+            item = dict(asr=row["backend"], text=row["raw_text"])
+            if row["id"] in reviews:
+                item["review"] = reviews[row["id"]]
+            result.setdefault(row["segment_id"], []).append(item)
     return result
 
 
