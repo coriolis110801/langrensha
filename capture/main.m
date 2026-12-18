@@ -420,13 +420,6 @@ static int find_mumu(MumuMatch *out, int cap) {
         }
     }
     free(objs);
-    for (int i = 0; i < app_n && n < cap; i++) {
-        if (match_has(out, n, app_pids[i])) continue;
-        out[n].pid = app_pids[i];
-        out[n].obj = 0;
-        snprintf(out[n].via, sizeof(out[n].via), "app");
-        n++;
-    }
     return n;
 }
 
@@ -984,14 +977,14 @@ static int start_game(const MumuMatch *matches, int n) {
         diag("game 缺少 CATapDescription 或 CreateProcessTap");
         return 1;
     }
-    NSMutableArray *pids = [[NSMutableArray alloc] init];
+    NSMutableArray *processObjects = [[NSMutableArray alloc] init];
     for (int i = 0; i < n; i++) {
-        [pids addObject:[NSNumber numberWithInt:(int)matches[i].pid]];
+        [processObjects addObject:[NSNumber numberWithUnsignedInt:matches[i].obj]];
         diag("game 匹配 pid=%d object=%u via=%s", (int)matches[i].pid, matches[i].obj, matches[i].via);
     }
     id desc = [cls alloc];
-    desc = ((id (*)(id, SEL, id))objc_msgSend)(desc, init_sel, pids);
-    [pids release];
+    desc = ((id (*)(id, SEL, id))objc_msgSend)(desc, init_sel, processObjects);
+    [processObjects release];
     if (!desc) {
         diag("game initMonoMixdownOfProcesses: 失败");
         return 1;

@@ -4,7 +4,7 @@
 保持 macOS 15.4 与 CLT SDK 11.3。`capture/build.sh` 用 clang 生成 ad-hoc 签名、Bundle ID `local.werewolf.capture` 的 `capture/build/Capture.app`。运行时 `dlsym` `AudioHardwareCreateProcessTap`。Python 只拉起该应用。
 
 ## 两路
-`mic` 只读当前默认输入并挂 IOProc，不写默认设备、不改音量、不静音。`game` 只匹配 MuMuEmulator 自身：`'pbid'` 精确等于 `com.netease.mumu.nemux.emulator`，或 `NSRunningApplication` 按同一 bundle 精确匹配。`'ppid'` 是该进程自己的进程 ID，不沿父进程或子进程扩展。把这些 pid 交给 `initMonoMixdownOfProcesses:`，并 `setMuteBehavior:0`、`setPrivate:YES`。名单为空则不建 tap，stderr 说明，退出码 3。不用 `init*GlobalTapButExcludeProcesses:`。
+`mic` 只读当前默认输入并挂 IOProc，不写默认设备、不改音量、不静音。`game` 只匹配 MuMuEmulator 自身：在 `'prs#'` 进程对象上 `'pbid'` 精确等于 `com.netease.mumu.nemux.emulator`，或该对象的 `'ppid'` 与 `NSRunningApplication` 同一 bundle 的进程 ID 精确重合。`'ppid'` 是该进程自己的进程 ID，不沿父进程或子进程扩展。`initMonoMixdownOfProcesses:` 接收这些进程对象的 AudioObjectID，不是 Unix PID。没有对应 AudioObjectID 的应用不进入名单。随后 `setMuteBehavior:0`、`setPrivate:YES`。名单为空则不建 tap，stderr 说明，退出码 3。不用 `init*GlobalTapButExcludeProcesses:`。
 
 私有聚合只放该 tap：`private`、`stacked=false`、`tapautostart=false`、`taps`（`uid`/`drift`）。`uid` 优先读 tap 的 `'tuid'`，否则 `'uid '`，再否则用描述里的 UUID。物理输出不进聚合，也不设为默认设备。无法建立或启动时钟则退出码 4，不改用全局 tap 或默认输出。
 
