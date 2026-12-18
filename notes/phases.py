@@ -80,9 +80,7 @@ def _gold_digits(header: Image.Image):
     return gold[rows[0]:rows[-1] + 1, left:right], len(spans)
 
 
-def _read_day(header: Image.Image) -> int | None:
-    boxes = recognize_text(header)
-    line = _compact(_line(boxes, *header.size))
+def _read_day(header, boxes, line) -> int | None:
     day = parse_day(line)
     if day is not None:
         return day
@@ -118,7 +116,12 @@ def read_phase(image: Image.Image) -> PhaseReading:
     if not isclose(image.width / image.height, 1440 / 2560, rel_tol=0.01):
         return PhaseReading(None, None)
     with _crop(image, (580, 0, 855, 207)) as header:
-        day = _read_day(header)
+        boxes = recognize_text(header)
+        line = _compact(_line(boxes, *header.size))
+        night = re.fullmatch(r"第([1-9][0-9]?)晚", line)
+        if night:
+            return PhaseReading(int(night[1]), "night")
+        day = _read_day(header, boxes, line)
     with _crop(image, (200, 1510, 1240, 1615)) as banner:
         phase = parse_banner(_line(recognize_text(banner), *banner.size))
     return PhaseReading(day, phase)

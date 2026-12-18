@@ -4,7 +4,7 @@ import hashlib
 import json
 import threading
 
-from notes import capture, db, vision
+from notes import capture, db, timeline, vision
 
 _action_lock = threading.Lock()
 
@@ -67,6 +67,7 @@ def state(game_id):
             "interim": _interim_json(game),
             "segments": [_segment_json(row) for row in segments],
             "games": [_game_brief(row) for row in games],
+            "timeline": timeline.events(conn, game["id"], db.now_ms()) if game else [],
         }
     return _dumps(body)
 
@@ -86,6 +87,9 @@ def _op_new_game(payload, request_id, op, digest):
     def mutate(conn):
         if db.any_live(conn):
             return Outcome(error="已有进行中的局")
+        previous = db.latest_game(conn)
+        if previous:
+            timeline.close(conn, previous["id"], db.now_ms())
         return Outcome(gid=db.insert_game(conn, my_seat, db.now_ms()))
 
     return _save(request_id, op, digest, mutate)
@@ -99,26 +103,45 @@ def _op_select(payload, request_id, op, digest):
     return _select(game_id, seat, action=(request_id, op, digest))
 
 
-def _select(game_id, seat, *, action=None, guard=None):
-    """调用方持有动作锁。仅自动识别提供快照校验，允许 live 清空。"""
+def _op_context(payload, request_id, op, digest):
+    gid = _game_id(payload)
+    day, number, phase = (payload.get(key) for key in ("day", "round", "phase"))
+    if any(type(value) is not int or not 1 <= value <= 2**31 - 1 for value in (day, number)):
+        raise db.ApiError("天数和轮次须为正整数")
+    if "phase" not in payload or (phase is not None and (
+            not isinstance(phase, str) or phase not in timeline.PHASES)):
+        raise db.ApiError("阶段无效")
+    with db.lock:
+        game = db.get_game(db.connect(), gid)
+        if not game:
+            raise db.ApiError("无此局", 404)
+    ctx = timeline.Context(day, number, phase, True, phase if phase in timeline.VOTE else None)
+    return _select(gid, game["selected_seat"], action=(request_id, op, digest), context=ctx)
+
+
+def _select(game_id, seat, *, action=None, guard=None, context=None, record=None):
+    """调用方持有动作锁。自动识别带快照校验，可在同一事务记录观测。"""
     def read(conn):
         return guard(conn) if guard else db.get_game(conn, game_id)
 
-    session = None
     with db.lock:
         game = read(db.connect())
         if game is None:
             raise db.ApiError("无此局", 404)
         if game["status"] == "stopped":
             raise db.ApiError("当前状态不能执行")
-        if guard and seat == game["selected_seat"]:
-            return
-        if not guard and game["status"] == "live" and seat is None:
+        if action and action[1] == "select" and game["status"] == "live" and seat is None:
             raise db.ApiError("采集中请先暂停再清空发言人")
-        if game["status"] == "live" and seat != game["selected_seat"]:
-            session = capture.current()
-            if session is not None and session.game_id != game_id:
-                session = None
+        old = timeline.Context.current(game)
+        ctx = context or old
+        changed = ((seat, ctx.day, ctx.round, ctx.phase) !=
+                   (game["selected_seat"], old.day, old.round, old.phase))
+        if guard and not changed and ctx == old and not record:
+            return game
+        session = capture.current() if changed and game["status"] == "live" else None
+        if session and session.game_id != game_id:
+            session = None
+
     if session is not None:
         session.hold = True
     try:
@@ -131,15 +154,22 @@ def _select(game_id, seat, *, action=None, guard=None):
                 return Outcome(error="无此局", status=404)
             if current["status"] == "stopped":
                 return Outcome(error="当前状态不能执行")
-            if not guard and current["status"] == "live" and seat is None:
-                return Outcome(error="采集中请先暂停再清空发言人")
-            if seat != current["selected_seat"]:
-                live = current["status"] == "live"
-                if live:
-                    db.close_open(conn, game_id, db.now_ms())
-                conn.execute("UPDATE games SET selected_seat=? WHERE id=?", (seat, game_id))
-                if live:
-                    db.open_turn(conn, db.get_game(conn, game_id), db.now_ms())
+            now = db.now_ms()
+            cut = changed and current["status"] == "live"
+            if cut:
+                db.close_open(conn, game_id, now, interrupted=False)
+            if changed or ctx != old:
+                conn.execute("""
+                    UPDATE games SET selected_seat=?, day=?, "round"=?, phase=?, day_known=?,
+                                     round_source=? WHERE id=?""",
+                             (seat, ctx.day, ctx.round, ctx.phase, ctx.known, ctx.source, game_id))
+                current = db.get_game(conn, game_id)
+            if action:
+                timeline.close(conn, game_id, now)
+            elif record:
+                record(conn, now)
+            if cut:
+                db.open_turn(conn, current, now)
             return Outcome(gid=game_id)
 
         if action:
@@ -148,6 +178,7 @@ def _select(game_id, seat, *, action=None, guard=None):
             conn = db.connect()
             with db.transaction(conn):
                 mutate(conn)
+                return db.get_game(conn, game_id)
     finally:
         if session is not None:
             session.hold = False
@@ -254,6 +285,7 @@ def _op_edit(payload, request_id, op, digest):
 _OPS = {
     "new_game": _op_new_game,
     "select": _op_select,
+    "set_context": _op_context,
     "start": _op_start,
     "start_demo": _op_start_demo,
     "resume": _op_resume,
@@ -336,11 +368,13 @@ def _finish(request_id, op, digest, game_id, *, status, day=None, round_no=None,
             return Outcome(error="当前状态不能执行")
         if game["status"] == "stopped":
             return Outcome(error="当前状态不能执行")
-        db.close_open(conn, game_id, db.now_ms())
+        now = db.now_ms()
+        db.close_open(conn, game_id, now, interrupted=False)
+        timeline.close(conn, game_id, now)
         fields = ["status=?"]
         values = [status]
         if clear_seat:
-            fields.append("selected_seat=NULL")
+            fields.extend(("selected_seat=NULL", "phase=NULL", "round_source=NULL", "day_known=1"))
         if day is not None:
             fields.append("day=?")
             values.append(day)
@@ -510,6 +544,7 @@ def _game_json(game):
         "my_seat": game["my_seat"],
         "day": game["day"],
         "round": game["round"],
+        "phase": game["phase"],
         "status": game["status"],
         "selected_seat": game["selected_seat"],
         "consent": game["consent"],
@@ -536,6 +571,7 @@ def _segment_json(row):
         "day": row["day"],
         "round": row["round"],
         "seq": row["seq"],
+        "phase": row["phase"],
         "channel": row["channel"],
         "seat": row["seat"],
         "start_ms": row["start_ms"],

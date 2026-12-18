@@ -183,6 +183,7 @@ class NotesTest(unittest.TestCase):
                 "game": None,
                 "interim": {"mic": "", "game": ""},
                 "segments": [],
+                "timeline": [],
                 "games": [],
             },
         )

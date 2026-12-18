@@ -7,6 +7,8 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
+from notes import timeline
+
 ROOT = Path(__file__).resolve().parents[1]
 CRASH_ERROR = "采集已中断，已保留落库文字"
 
@@ -94,6 +96,7 @@ def recover(conn):
             "UPDATE games SET status='paused', error=? WHERE status='live'",
             (CRASH_ERROR,),
         )
+        conn.execute("UPDATE observations SET end_ms=last_ms WHERE end_ms IS NULL")
         conn.execute("COMMIT")
     except Exception:
         conn.execute("ROLLBACK")
@@ -148,6 +151,7 @@ def _schema(conn):
         )
         """
     )
+    timeline.install(conn)
 
 
 def _game(row):
@@ -163,7 +167,7 @@ def _seg(row):
 
 
 _GAME_COLS = (
-    'id, my_seat, day, "round", status, selected_seat, consent, mode, created_ms, error'
+    'id, my_seat, day, "round", status, selected_seat, consent, mode, created_ms, error, phase, day_known, round_source'
 )
 
 
@@ -206,8 +210,8 @@ def other_live(conn, game_id):
 
 def insert_game(conn, my_seat, created_ms):
     cur = conn.execute(
-        'INSERT INTO games (my_seat, day, "round", status, selected_seat, consent, mode, created_ms, error) '
-        "VALUES (?,?,?,?,?,?,?,?,?)",
+        'INSERT INTO games (my_seat, day, "round", status, selected_seat, consent, mode, created_ms, error, day_known) '
+        "VALUES (?,?,?,?,?,?,?,?,?,0)",
         (my_seat, 1, 1, "idle", None, 0, None, created_ms, ""),
     )
     return cur.lastrowid
@@ -220,7 +224,7 @@ def set_error(conn, game_id, message):
 def list_segments(conn, game_id):
     rows = conn.execute(
         """
-        SELECT id, day, "round", seq, channel, seat, start_ms, end_ms, duration_ms, text, note
+        SELECT id, day, "round", seq, channel, seat, start_ms, end_ms, duration_ms, text, note, phase
         FROM segments
         WHERE game_id=?
         ORDER BY day, "round", seq,
@@ -236,7 +240,7 @@ def get_segment(conn, segment_id):
     row = conn.execute(
         """
         SELECT id, game_id, day, "round", seq, channel, seat, start_ms, end_ms,
-               duration_ms, text, note
+               duration_ms, text, note, phase
         FROM segments WHERE id=?
         """,
         (segment_id,),
@@ -253,17 +257,17 @@ def open_turn(conn, game, start_ms):
     conn.execute(
         """
         INSERT INTO segments (
-            game_id, day, "round", seq, channel, seat, start_ms, end_ms, duration_ms, text, note
-        ) VALUES (?,?,?,?,?,?,?,NULL,NULL,'','')
+            game_id, day, "round", seq, channel, seat, start_ms, end_ms, duration_ms, text, note, phase
+        ) VALUES (?,?,?,?,?,?,?,NULL,NULL,'','',?)
         """,
-        (game["id"], game["day"], game["round"], seq, "mic", game["my_seat"], start_ms),
+        (game["id"], game["day"], game["round"], seq, "mic", game["my_seat"], start_ms, game["phase"]),
     )
     if game["selected_seat"] is not None:
         conn.execute(
             """
             INSERT INTO segments (
-                game_id, day, "round", seq, channel, seat, start_ms, end_ms, duration_ms, text, note
-            ) VALUES (?,?,?,?,?,?,?,NULL,NULL,'','')
+                game_id, day, "round", seq, channel, seat, start_ms, end_ms, duration_ms, text, note, phase
+            ) VALUES (?,?,?,?,?,?,?,NULL,NULL,'','',?)
             """,
             (
                 game["id"],
@@ -272,13 +276,15 @@ def open_turn(conn, game, start_ms):
                 seq,
                 "game",
                 game["selected_seat"],
-                start_ms,
+                start_ms, game["phase"],
             ),
         )
     interims[game["id"]] = {"mic": "", "game": ""}
 
 
-def close_open(conn, game_id, end_ms):
+def close_open(conn, game_id, end_ms, *, interrupted=True):
+    if interrupted:
+        timeline.close(conn, game_id)
     rows = conn.execute(
         "SELECT id, channel, text, start_ms FROM segments WHERE game_id=? AND end_ms IS NULL",
         (game_id,),
