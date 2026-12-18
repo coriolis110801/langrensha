@@ -7,7 +7,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from notes import archive, timeline
+from notes import archive, boards, timeline
 
 ROOT = Path(__file__).resolve().parents[1]
 CRASH_ERROR = "采集已中断，已保留落库文字"
@@ -153,6 +153,7 @@ def _schema(conn):
     )
     timeline.install(conn)
     archive.install(conn)
+    boards.install(conn)
 
 
 def _game(row):

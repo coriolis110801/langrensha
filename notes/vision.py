@@ -10,7 +10,7 @@ from io import BytesIO
 
 from PIL import Image
 
-from notes import ballots, capture, db, frames, phases, timeline
+from notes import ballots, board_reader, boards, capture, db, frames, phases, timeline
 from notes.number import NumberDetector
 from notes.speaker import Detector
 
@@ -47,6 +47,8 @@ class _Session:
     reading: phases.PhaseReading = phases.PhaseReading(None, None)
     limits: dict = field(default_factory=dict)
     speech_epoch: int = 0
+    board_candidate: str | None = None
+    board_epoch: int = 0
 
 
 class Vision:
@@ -89,6 +91,10 @@ class Vision:
         elif state.game_id == game_id:
             if op == "stop":
                 self._clear()
+            elif op == "set_board":
+                # 手改或恢复自动后，丢弃上一帧和正在锁外读取的板名。
+                state.board_candidate = None
+                state.board_epoch += 1
             elif op in {"select", "pause", "next_round", "next_day", "set_context"}:
                 self._suspend()
             elif op in {"start", "resume", "start_demo"} and state.detector:
@@ -236,7 +242,10 @@ class Vision:
                 raise _expired()
             self._guard(state, db.connect())
             before = state.snapshot, state.speech_epoch
+            board_epoch = state.board_epoch
+            read_board = boards.get(db.connect(), gid)["source"] == "unknown"
 
+        board = None
         reading = phases.PhaseReading(None, None)
         votes, warnings = (), []
         try:
@@ -250,6 +259,8 @@ class Vision:
                     votes = ballots.read_ballots(image)
                 except ValueError as exc:
                     warnings.append(str(exc))
+                if read_board:
+                    board = board_reader.read_board(image)
         except frames.FrameError as exc:
             warnings.append(str(exc))
 
@@ -260,7 +271,10 @@ class Vision:
             with db.lock:
                 game = guard(db.connect())
             if before != (state.snapshot, state.speech_epoch):
+                state.board_candidate = None
                 return {"warning": "发言或采集状态已变化，已忽略旧画面"}
+            if board_epoch != state.board_epoch:
+                board = None
             old = timeline.Context.current(game)
             day = reading.day if reading.day == state.reading.day else None
             phase = reading.phase if reading.phase == state.reading.phase else None
@@ -275,6 +289,8 @@ class Vision:
                 seat = None
 
             def record(conn, now):
+                if board and board == state.board_candidate:
+                    boards.confirm(conn, gid, board)
                 if correcting:
                     timeline.correct_day(conn, gid, ctx.day, state.limits)
                 if seat is None:
@@ -287,6 +303,7 @@ class Vision:
                     })
 
             updated = self._select(gid, seat, guard=guard, context=ctx, record=record)
+            state.board_candidate = board
             state.reading = reading
             state.snapshot = _snapshot(updated)
             if ctx.phase != old.phase or (ctx.day != old.day and not correcting):

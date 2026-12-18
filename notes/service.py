@@ -4,7 +4,7 @@ import hashlib
 import json
 import threading
 
-from notes import archive, capture, db, timeline, vision
+from notes import archive, boards, capture, db, timeline, vision
 
 _action_lock = threading.Lock()
 
@@ -65,6 +65,7 @@ def state(game_id):
             "demo": bool(game and game["mode"] == "demo"),
             "error": game["error"] if game else "",
             "game": _game_json(game),
+            "board": boards.get(conn, game["id"] if game else None),
             "interim": _interim_json(game),
             "segments": [_segment_json(row) for row in segments],
             "games": [_game_brief(row) for row in games],
@@ -83,7 +84,7 @@ def export_text(game_id):
         segments = db.list_segments(conn, game_id)
         events = timeline.events(conn, game_id, db.now_ms())
         data = archive.summary(conn, game_id, segments, events)
-        return _markdown(game, segments, data)
+        return _markdown(game, segments, data, boards.get(conn, game_id))
 
 
 def _op_new_game(payload, request_id, op, digest):
@@ -287,6 +288,25 @@ def _op_edit(payload, request_id, op, digest):
     return _save(request_id, op, digest, mutate)
 
 
+def _op_board(payload, request_id, op, digest):
+    gid = _game_id(payload)
+    if not 1 <= gid <= 2**63 - 1:
+        raise db.ApiError("game_id 无效")
+    if "name" not in payload:
+        raise db.ApiError("缺少板名")
+
+    def mutate(conn):
+        if not db.get_game(conn, gid):
+            return Outcome(error="无此局", status=404)
+        try:
+            boards.set_manual(conn, gid, payload["name"])
+        except ValueError as exc:
+            return Outcome(error=str(exc))
+        return Outcome(gid=gid)
+
+    return _save(request_id, op, digest, mutate)
+
+
 def _op_vote(payload, request_id, op, digest):
     game_id = _game_id(payload)
     if not 1 <= game_id <= 2**63 - 1:
@@ -310,6 +330,7 @@ def _op_vote(payload, request_id, op, digest):
 
 
 _OPS = {
+    "set_board": _op_board,
     "set_vote": _op_vote,
     "resolve_ballot": _op_vote,
     "new_game": _op_new_game,
@@ -619,8 +640,10 @@ def _interim_json(game):
     return {"mic": data.get("mic", ""), "game": data.get("game", "")}
 
 
-def _markdown(game, segments, data):
+def _markdown(game, segments, data, board):
     lines = ["演示" if game["mode"] == "demo" else f"第{game['id']}局", ""]
+    label = board["name"] or ("暂不支持" if board["source"] == "unsupported" else "未确认")
+    lines.extend([f"板名：{label}", ""])
     for segment in segments:
         lines.append(f'<a id="segment-{segment["id"]}"></a>')
         if segment["duration_ms"] is None:
