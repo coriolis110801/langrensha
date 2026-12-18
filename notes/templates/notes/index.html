@@ -236,6 +236,25 @@
       .live-text { grid-template-columns: 1fr; }
       .keys { display: none; }
     }
+    aside, main, .live-text article { min-width: 0; overflow-wrap: anywhere; }
+    #top-meta span:first-child { color: var(--green); font-size: 16px; }
+    .strip:not([hidden]) { display: flex; gap: .35rem; align-items: center; flex-wrap: wrap; }
+    nav.strip { margin: .8rem 0; padding-bottom: .45rem; border-bottom: 1px solid var(--line); }
+    .strip button { padding: .3rem .6rem; }
+    .strip button[aria-pressed=true] { background: var(--green); color: white; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,7rem),1fr)); gap: .3rem; }
+    .grid button { text-align: left; padding: .35rem; font-variant-numeric: tabular-nums; }
+    .grid button:hover, .strip button:hover { border-color: var(--green); }
+    .grid button.manual { box-shadow: inset 3px 0 var(--amber); }
+    .review { border-color: var(--amber); }
+    #correct input { width: 100%; padding: .28rem; margin-top: .2rem; background: var(--card); border: 1px solid var(--line); border-radius: 7px; }
+    .dlg-actions { flex-wrap: wrap; }
+    .dlg-actions .primary { width: auto; margin: 0; }
+    @media (max-width: 520px) {
+      .app { grid-template-columns: 8rem minmax(0, 1fr); }
+      .vision-actions button { flex-basis: 100%; min-width: 0; }
+      .strip button { padding: .3rem; }
+    }
   </style>
 </head>
 <body data-csrf="{{ csrf_token }}">
@@ -269,16 +288,17 @@
       </section>
 
       <section id="vision-panel" hidden>
-        <h2>自动识别发言人</h2>
+        <h2>座号 · 阶段 · 投票</h2>
         <div class="hint" id="vision-status" role="status"></div>
         <p id="vision-warning" class="banner" role="alert"></p>
+        <p id="vision-slow" class="note"></p>
         <div class="vision-actions">
-          <button id="vision-number" class="primary">开启号码识别</button>
+          <button id="vision-number" class="primary" title="开启号码识别，同时读取阶段和票型">开启识别</button>
           <button id="vision-reuse" class="primary" hidden>继续识别</button>
           <button id="vision-disable" class="act" hidden>关闭</button>
         </div>
         <p id="vision-guide" class="hint" hidden>请让 MuMu 竖屏显示「【N号】发言中」。连续两帧同号后选座。</p>
-        <p class="hint">手动选座会暂停识别。识别不会启动录音。</p>
+        <p class="hint">手动选座或修正阶段会暂停识别。请并排显示笔记和游戏，隐藏页面会关闭识别。开启识别不会启动录音，关闭识别也不会停止录音。</p>
       </section>
 
       <section>
@@ -301,7 +321,7 @@
         <label class="field">历史对局
           <select id="history"><option value="">最新一局</option></select>
         </label>
-        <label class="field">按人筛选
+        <label class="field">时间线按人筛选
           <select id="filter">
             <option value="all">全部座位</option>
             <option value="1">座位 1</option>
@@ -326,6 +346,7 @@
       <div class="top">
         <div id="badge-main" class="badge none" aria-hidden="true"><span class="dot"></span><span id="badge-main-text">未开局</span></div>
         <p class="meta" id="top-meta"><span>第 — 天 · 第 — 轮</span><span>顺序 —</span></p>
+        <button class="linkish" id="context" hidden>修正天轮和阶段</button>
       </div>
       <div class="live-text">
         <article>
@@ -339,10 +360,42 @@
           <p class="interim" id="game-interim"></p>
         </article>
       </div>
+      <nav class="strip" aria-label="对局记录">
+        <button class="seat" data-view="timeline">时间线</button>
+        <button class="seat" data-view="votes">票型<span id="count"></span></button>
+        <button class="seat" data-view="players">玩家</button>
+      </nav>
+      <div id="player-seats" class="strip" aria-label="查看玩家" hidden></div>
+      <div id="vote-tools" hidden>
+        <button class="linkish" id="add-vote">＋ 手动补票</button>
+        <p class="hint">开启识别后，在游戏内打开官方「查看详情」，逐页停留补全票型。点投票人可修正，黄边表示手动确认。</p>
+      </div>
       <div id="timeline"></div>
     </main>
   </div>
 
+  <dialog id="correct" aria-labelledby="correct-title">
+    <form id="correction">
+      <h3 id="correct-title"></h3>
+      <p class="hint" id="explain"></p>
+      <div class="grid">
+        <label class="field">第几天<input type="number" name="day" min="1" max="2147483647" required></label>
+        <label class="field"><span id="round-label"></span><input type="number" name="round" min="1" max="2147483647" required></label>
+      </div>
+      <label class="field">阶段<select name="phase"></select></label>
+      <label class="field">票型<select name="kind"></select></label>
+      <label class="field">投票人<select name="voter"></select></label>
+      <label class="field">投给<select name="target" required></select></label>
+      <label class="field">整轮结果<select name="tied">
+        <option value="">保留原标记</option><option value="yes">平票</option><option value="no">非平票</option>
+      </select></label>
+      <p class="banner" id="correct-error" role="alert"></p>
+      <div class="dlg-actions">
+        <button type="button" id="cancel-correction">取消</button>
+        <button class="primary" id="confirm-correction">保存</button>
+      </div>
+    </form>
+  </dialog>
   <dialog id="editor" aria-labelledby="edit-title">
     <h3 id="edit-title">修改发言</h3>
     <label class="field">座位
@@ -475,7 +528,30 @@
       }
 
       const v = name => document.getElementById("vision-" + name);
-      let session = null, pending = false, nextFrame;
+      let session = null, pending = false, nextFrame, nextInspect;
+      let inspecting = false;
+
+      function stopFrames() {
+        clearTimeout(nextFrame);
+        clearTimeout(nextInspect);
+        v("slow").textContent = "";
+      }
+
+      async function inspect(state) {
+        if (session !== state || state.mode !== "running" || document.hidden) return;
+        if (!inspecting) {
+          inspecting = true;
+          try {
+            const data = await visionRequest("inspect", state);
+            if (session === state) v("slow").textContent = data.warning || "";
+          } catch (error) {
+            if (session === state) v("slow").textContent = "阶段和票型读取失败，正在重试…";
+          } finally {
+            inspecting = false;
+          }
+        }
+        if (session === state) nextInspect = setTimeout(() => inspect(state), 600);
+      }
 
       function canRecognize() {
         const row = game();
@@ -492,7 +568,7 @@
         v("reuse").hidden = session?.mode !== "paused";
         v("reuse").disabled = pending || app.busy;
         v("disable").hidden = !session;
-        v("status").textContent = session?.status || (v("warning").textContent ? "识别异常，已停止" : "未开启");
+        v("status").textContent = session?.status || (v("warning").textContent ? "识别已停止" : "未开启");
       }
 
       async function visionRequest(op, state, fields) {
@@ -518,7 +594,7 @@
       }
 
       function closeVision(message = "") {
-        clearTimeout(nextFrame);
+        stopFrames();
         const old = session;
         session = null;
         v("warning").textContent = message;
@@ -532,7 +608,7 @@
           if (session.mode !== "paused") closeVision(message);
           return;
         }
-        clearTimeout(nextFrame);
+        stopFrames();
         // Change identity so a pending frame cannot repaint or schedule another request.
         session = { ...session, mode: "paused", status: "已暂停" };
         v("warning").textContent = message;
@@ -540,7 +616,7 @@
       }
 
       async function recognize(op) {
-        if (pending || !canRecognize()) return;
+        if (document.hidden || pending || !canRecognize()) return;
         if (op === "number") {
           if (session) return;
           session = { id: game().id, mode: "starting", status: "正在开启识别…" };
@@ -578,6 +654,7 @@
             Object.assign(state, { mode: "running", token: data.token, seq: 0,
               seat: game().selected_seat, status: "等待确认发言号码…" });
             v("warning").textContent = "";
+            inspect(state);
           }
           nextFrame = setTimeout(() => {
             if (state === session) recognize("tick");
@@ -600,7 +677,7 @@
 
       function act(op, fields) {
         if (op === "new_game" || op === "stop") closeVision();
-        if (["select", "pause", "next_day", "next_round"].includes(op)) suspendVision();
+        if (["select", "pause", "next_day", "next_round", "set_context"].includes(op)) suspendVision();
         epoch += 1;
         var payload = { request_id: rid(), op: op };
         Object.keys(fields).forEach(function (key) { payload[key] = fields[key]; });
@@ -639,8 +716,11 @@
             app.data = data;
             var gid = data.game ? data.game.id : null;
             if (session && (!canRecognize() || session.id !== gid)) closeVision();
-            if (session && previous && (previous.day !== data.game.day || previous.round !== data.game.round ||
-                (previous.status === "live" && data.game.status === "paused"))) suspendVision();
+            if (session && previous?.status === "live" && data.game.status === "paused") suspendVision();
+            if (previous?.id !== gid) {
+              if (byId("editor").open) byId("editor").close();
+              if (byId("correct").open) byId("correct").close();
+            }
             if (gid !== app.consentGameId) resetConsent(gid);
             if (!app.mySeatTouched && app.mySeatPick == null && data.game) app.mySeatPick = data.game.my_seat;
             paint();
@@ -683,6 +763,8 @@
         document.getElementById("top-meta").textContent = "";
         var day = document.createElement("span");
         day.textContent = row ? "第 " + row.day + " 天 · 第 " + row.round + " 轮" : "第 — 天 · 第 — 轮";
+        if (row) day.textContent += " · " + phaseName(row.phase);
+        byId("context").hidden = !row || row.status === "stopped";
         var order = document.createElement("span");
         order.textContent = seq == null ? "顺序 —" : "顺序 " + seq;
         var mine = document.createElement("span");
@@ -725,6 +807,8 @@
       function paintControls() {
         var row = game();
         paintVision();
+        setDisabled("confirm-correction", app.busy);
+        setDisabled("cancel-correction", app.busy);
         var status = row ? row.status : "";
         var blocked = row ? liveElsewhere(row.id) : anyLive();
         var idleLive = !!row && status === "idle" && (row.mode == null || row.mode === "live");
@@ -796,56 +880,195 @@
         return node;
       }
 
-      function renderTimeline() {
-        var root = document.getElementById("timeline");
-        var row = game();
-        var segs = (app.data && app.data.segments) || [];
-        var key = JSON.stringify({
-          filter: app.filter,
-          id: row && row.id,
-          status: row && row.status,
-          segs: segs.map(function (seg) {
-            return [seg.id, seg.seat, seg.channel, seg.day, seg.round, seg.seq, seg.start_ms, seg.end_ms, seg.duration_ms, seg.text, seg.note];
-          })
+      const byId = id => document.getElementById(id);
+      const phases = { election: "警上", day: "警下", last_words: "遗言", night: "夜晚",
+        sheriff_vote: "警长票", exile_vote: "放逐票", voting: "投票中", waiting: "等待行动" };
+      const phaseName = phase => phases[phase] || "阶段未定";
+      const seatName = seat => seat == null ? "未知" : seat === 0 ? "弃票" : seat + " 号";
+      const voteLabel = item => "第 " + (item.day ?? "?") + " 天 · " + phaseName(item.kind) +
+        " · 第 " + (item.round ?? "?") + " 轮" + (item.round > 1 ? "重投" : "") + (item.tied ? " · 平票" : "");
+      const pairs = item => item.votes.map(([voter, target]) => voter + " → " + seatName(target)).join("，");
+      const form = byId("correction");
+      const fields = form.elements;
+      fields.phase.add(new Option("阶段未定", ""));
+      for (const [value, label] of Object.entries(phases)) {
+        fields.phase.add(new Option(label, value));
+        if (value.endsWith("_vote")) fields.kind.add(new Option(label, value));
+      }
+      fields.target.add(new Option("请选择", ""));
+      fields.target.add(new Option("未知（清除）", "unknown"));
+      fields.target.add(new Option("弃票", "0"));
+      for (let seat = 1; seat <= 12; seat++) {
+        fields.voter.add(new Option(seatName(seat), seat));
+        fields.target.add(new Option(seatName(seat), seat));
+      }
+      let correction;
+      function correct(op, item = {}) {
+        if (!game() || app.busy || (app.viewId != null && app.viewId !== game().id)) return;
+        const context = op === "set_context", vote = op === "set_vote";
+        correction = { op, game_id: game().id };
+        if (!context && !vote) Object.assign(correction, { pending_id: item.id, decision: "accept" });
+        form.reset();
+        byId("correct-error").textContent = "";
+        byId("correct-title").textContent = context ? "修正天轮和阶段" : vote ? "补录或修正投票" : "采纳" + phaseName(item.kind);
+        byId("round-label").textContent = context ? "发言轮次" : "投票轮次";
+        byId("explain").textContent = context ? "保存后暂停识别，已结束的发言保持原样。" :
+          vote ? "警长票仅限第 1 天。投票轮次单独计数，重投从第 2 轮开始。" : pairs(item);
+        for (const key of ["phase", "kind", "voter", "target", "tied"]) {
+          fields[key].disabled = key === "phase" ? !context : !vote;
+          fields[key].parentElement.hidden = fields[key].disabled;
+        }
+        fields.day.value = item.day ?? (vote ? game().day : "");
+        fields.round.value = item.round ?? (vote ? 1 : "");
+        fields.phase.value = item.phase || "";
+        fields.kind.value = item.kind || (game().phase === "sheriff_vote" ? "sheriff_vote" : "exile_vote");
+        fields.voter.value = item.voter || 1;
+        fields.target.value = item.target ?? "";
+        byId("correct").showModal();
+      }
+
+      byId("context").onclick = () => correct("set_context", game());
+      byId("add-vote").onclick = () => correct("set_vote");
+      byId("cancel-correction").onclick = () => byId("correct").close();
+      form.onsubmit = event => {
+        event.preventDefault();
+        if (app.busy || correction.game_id !== game()?.id) return;
+        const { op, ...payload } = correction;
+        payload.day = Number(fields.day.value);
+        payload.round = Number(fields.round.value);
+        if (op === "set_context") payload.phase = fields.phase.value || null;
+        if (op === "set_vote") {
+          payload.kind = fields.kind.value;
+          payload.voter = Number(fields.voter.value);
+          payload.target = fields.target.value === "unknown" ? null : Number(fields.target.value);
+          if (fields.tied.value) payload.tied = fields.tied.value === "yes";
+        }
+        run(async () => {
+          const result = await act(op, payload);
+          if (result) byId("correct").close();
+          else byId("correct-error").textContent = app.actionError;
+          await poll();
         });
+      };
+
+      let view = "timeline", playerSeat = 1;
+      const tabs = document.querySelectorAll("[data-view]");
+      tabs.forEach(tab => tab.onclick = () => {
+        view = tab.dataset.view;
+        renderTimeline();
+      });
+      buildSeats("player-seats", seat => {
+        playerSeat = seat;
+        renderTimeline();
+      });
+
+      function renderVotes(root, data) {
+        for (const item of data.pending_ballots) {
+          const card = el("article", "card review");
+          const actions = el("div", "strip");
+          const accept = el("button", "seat", "采纳");
+          accept.onclick = () => correct("resolve_ballot", item);
+          const dismiss = el("button", "linkish", "忽略");
+          dismiss.onclick = () => {
+            if (app.busy || !window.confirm("忽略这组待核对的票？同一记录不会再次提醒。")) return;
+            const payload = { game_id: data.game.id, pending_id: item.id, decision: "dismiss" };
+            run(async () => { await act("resolve_ballot", payload); await poll(); });
+          };
+          actions.append(accept, dismiss);
+          card.append(el("strong", "", "待核对 · " + voteLabel(item)), el("div", "hint", item.reason),
+            el("p", "", pairs(item)), actions);
+          root.append(card);
+        }
+        const rounds = new Map();
+        for (const vote of data.votes) {
+          const key = voteLabel(vote);
+          if (!rounds.has(key)) rounds.set(key, []);
+          rounds.get(key).push(vote);
+        }
+        if (!rounds.size) root.append(el("p", "empty", "还没有确认的票型。"));
+        for (const [label, votes] of rounds) {
+          const card = el("article", "card");
+          const grid = el("div", "grid");
+          const received = new Map();
+          for (let voter = 1; voter <= 12; voter++) {
+            const vote = votes.find(v => v.voter === voter);
+            const target = vote?.target;
+            const button = el("button", "seat", voter + " → " + seatName(target));
+            if (vote?.source === "manual") button.classList.add("manual");
+            button.onclick = () => correct("set_vote", { ...votes[0], voter, target });
+            grid.append(button);
+            if (target == null) continue;
+            if (!received.has(target)) received.set(target, []);
+            received.get(target).push(voter);
+          }
+          card.append(el("h3", "meta", label), grid);
+          for (const [target, voters] of received) {
+            const text = target ? seatName(target) + " 收到 " + voters.length + " 票" : "弃票";
+            card.append(el("p", "hint", text + "：" + voters.join("、") + " 号"));
+          }
+          root.append(card);
+        }
+      }
+
+      function renderPlayer(root, player) {
+        const card = el("article", "card");
+        card.append(el("strong", "", seatName(player.seat) + " · 投出 " + player.cast.length + " 次 · 收到 " + player.received.length + " 票"));
+        for (const vote of player.cast) card.append(el("p", "", voteLabel(vote) + "　投出 → " + seatName(vote.target)));
+        for (const vote of player.received) card.append(el("p", "", voteLabel(vote) + "　收到 ← " + seatName(vote.voter)));
+        card.append(el("p", "hint", "仅统计已确认的票型。"));
+        root.append(card);
+      }
+
+      function renderTimeline() {
+        const root = byId("timeline"), row = game(), data = app.data;
+        tabs.forEach(tab => tab.setAttribute("aria-pressed", String(view === tab.dataset.view)));
+        byId("count").textContent = data?.pending_ballots?.length ? " · 待核对 " + data.pending_ballots.length : "";
+        byId("vote-tools").hidden = !row || view !== "votes";
+        byId("player-seats").hidden = !row || view !== "players";
+        for (const button of byId("player-seats").children) {
+          button.setAttribute("aria-pressed", String(Number(button.dataset.seat) === playerSeat));
+        }
+        const player = data?.players?.find(p => p.seat === playerSeat);
+        let shown = [];
+        if (row && view === "timeline") {
+          // 档案已去掉与音频重叠的观察。保留全部原始音频段，包括未绑定座号的旧段。
+          const observations = data.players.flatMap(p => p.speeches.filter(s => s.channel === "observation"));
+          shown = data.segments.concat(observations)
+            .filter(s => app.filter === "all" || s.seat === Number(app.filter))
+            .sort((a, b) => a.start_ms - b.start_ms);
+        } else if (player && view === "players") shown = player.speeches;
+        const key = JSON.stringify([row?.id, view, app.filter, view === "votes" ? [data?.votes, data?.pending_ballots] :
+          view === "players" ? player : shown]);
         if (key === app.timelineKey) return;
         app.timelineKey = key;
-        var scroller = document.getElementById("board");
-        var top = scroller.scrollTop;
         root.replaceChildren();
         if (!row) {
-          root.appendChild(el("p", "empty", "还没有对局。先选择我的座位，再开局或开始演示。"));
+          root.append(el("p", "empty", "还没有对局。先选择我的座位，再开局或开始演示。"));
           return;
         }
-        var shown = segs.filter(function (seg) {
-          return app.filter === "all" || seg.seat === Number(app.filter);
-        });
-        if (!shown.length) {
-          root.appendChild(el("p", "empty", app.filter === "all" ? "还没有发言。" : "该座位暂无发言。"));
-          return;
-        }
-        var last = "";
-        var group = null;
-        shown.forEach(function (seg) {
-          var head = "第 " + seg.day + " 天 · 第 " + seg.round + " 轮";
+        if (view === "votes") return renderVotes(root, data);
+        if (view === "players") renderPlayer(root, player);
+        if (!shown.length) root.append(el("p", "empty", "暂无发言。"));
+        let last, group;
+        for (const seg of shown) {
+          const head = "第 " + seg.day + " 天 · 第 " + seg.round + " 轮 · " + phaseName(seg.phase);
           if (head !== last) {
             last = head;
-            group = document.createElement("section");
-            group.className = "turn";
-            group.appendChild(el("h3", "", head));
-            root.appendChild(group);
+            group = el("section", "turn");
+            group.append(el("h3", "", head));
+            root.append(group);
           }
-          group.appendChild(segmentCard(seg, row));
-        });
-        scroller.scrollTop = top;
+          group.append(segmentCard(seg, row));
+        }
       }
 
       function segmentCard(seg, row) {
         var card = el("article", "card " + (seg.channel === "mic" ? "mic" : "game"));
         var header = document.createElement("header");
+        const observation = seg.channel === "observation";
         var channel = seg.channel === "mic" ? "麦" : "游戏";
-        header.appendChild(el("strong", "", channel + " · 座位 " + seg.seat + " · 顺序 " + seg.seq));
-        if (seg.end_ms != null) {
+        header.appendChild(el("strong", "", observation ? seatName(seg.seat) + " · 仅观察，无音频" : channel + " · 座位 " + (seg.seat ?? "未知") + " · 顺序 " + seg.seq));
+        if (!observation && seg.end_ms != null) {
           var edit = el("button", "linkish", "修改");
           edit.type = "button";
           edit.addEventListener("click", function () { openEditor(seg); });
@@ -854,13 +1077,14 @@
         card.appendChild(header);
         var times = el("p", "times");
         var open = seg.end_ms == null;
-        var dur = open && seg.start_ms > 100000000000 && row.status === "live" ? Math.max(0, Date.now() - seg.start_ms) : seg.duration_ms;
+        var dur = open && !observation && seg.start_ms > 100000000000 && row.status === "live" ? Math.max(0, Date.now() - seg.start_ms) : seg.duration_ms;
         var durNode = el("span", "", "时长 " + fmtDur(dur));
-        if (open && seg.start_ms > 100000000000 && row.status === "live") durNode.dataset.start = String(seg.start_ms);
+        if (open && !observation && seg.start_ms > 100000000000 && row.status === "live") durNode.dataset.start = String(seg.start_ms);
         times.appendChild(el("span", "", "开始 " + fmtWhen(seg.start_ms)));
         times.appendChild(el("span", "", open ? "结束 进行中" : "结束 " + fmtWhen(seg.end_ms)));
         times.appendChild(durNode);
         card.appendChild(times);
+        if (observation) return card;
         card.appendChild(el("p", "final", "终稿：" + (seg.text || "（空）")));
         card.appendChild(el("p", "hand", "手记：" + (seg.note || "（空）")));
         return card;
@@ -1095,7 +1319,7 @@
         if (!document.hasFocus() || document.hidden || event.repeat || event.isComposing) return;
         if (event.metaKey || event.ctrlKey || event.altKey) return;
         var dialog = document.getElementById("editor");
-        if (dialog.open) return;
+        if (dialog.open || byId("correct").open) return;
         var target = event.target;
         if (target && target.closest && target.closest("input, textarea, select, [contenteditable='true']")) return;
         var key = event.key;
@@ -1170,6 +1394,7 @@
       });
       document.getElementById("filter").addEventListener("change", function (event) {
         app.filter = event.target.value;
+        view = "timeline";
         app.timelineKey = "";
         renderTimeline();
       });
@@ -1194,7 +1419,8 @@
         (polling || poll()).then(function () { window.setTimeout(loop, 1000); }, function () { window.setTimeout(loop, 1000); });
       }
       document.addEventListener("visibilitychange", function () {
-        if (!document.hidden && !polling) poll();
+        if (document.hidden && session) closeVision(game()?.status === "live" ? "页面曾隐藏，识别已关闭。录音仍在继续，请核对发言人。" : "页面曾隐藏，识别已关闭。");
+        else if (!document.hidden && !polling) poll();
       });
       paint();
       loop();
