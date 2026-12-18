@@ -10,3 +10,6 @@
 当前只写 ≤1 页 docs/21-archive.md mini-RFC 和 reports/21-archive.md，审核通过再实现。后续实现范围：notes/{db,service,timeline,archive,test_archive}.py及必要相关测试、docs/21-archive.md、reports/21-archive.md。只改所列文件。
 ## 边界与完成
 仅本工作区，必读相关已有代码和说明，禁操作游戏、真实采集、录音、保存画面、写真实笔记、改密钥或 .env、推送、删除分支。测试限模拟帧和临时数据库，Python /Users/zhenyuli/workspace/github.com/coriolis110801/狼人杀/.venv/bin/python。不再派发。蓝图不清将缺项标 blocked 上报，勿猜测。报告 reports/21-archive.md 写改动、命令验证、限制、模型 ID。提交允许文件 git add 和 git commit，勿 push。
+
+## Lead 审核意见
+通过，按 RFC 实施。补充精确字段类型及示例，便于前端接入。相同手工目标不要再冒出待核对；空麦有手记时保留。
