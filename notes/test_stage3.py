@@ -186,15 +186,20 @@ class StageThreeTests(unittest.TestCase):
         self.clock.return_value += 750
         capture.publish(capture.current(), [
             {"source": "game", "final": True, "text": "模拟游戏终稿"},
+            {"source": "mic", "final": True, "text": "模拟串音"},
+        ])
+        self.action("select", seat=4)
+        capture.publish(capture.current(), [
             {"source": "mic", "final": True, "text": "模拟本人发言"},
         ])
         self.action("pause")
         state = self.state()
-        self.assertEqual(len(state["segments"]), 2)
+        self.assertNotIn("模拟串音", str(state))
+        self.assertEqual(len(state["segments"]), 3)
         self.assertEqual(len(state["timeline"]), 1)
         game, = state["players"][6]["speeches"]
         self.assertEqual((game["phase"], game["channel"], game["duration_ms"]), ("day", "game", 750))
-        mic, = state["players"][3]["speeches"]
+        mic, = (item for item in state["players"][3]["speeches"] if item["channel"] == "mic")
         self.assertEqual((mic["channel"], mic["text"]), ("mic", "模拟本人发言"))
         self.action("edit", segment_id=mic["id"], seat=8, status=400)
         self.action("edit", segment_id=game["id"], text="更正后的发言", note="核对第七座")

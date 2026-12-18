@@ -5,6 +5,7 @@ import base64
 import json
 import os
 import queue
+import re
 import subprocess
 import threading
 import time
@@ -40,6 +41,7 @@ class Session:
         self.engine = None
         self.proc = None
         self.io_q = None
+        self.turn = 0
         self.thread = None
         self.last_poll = time.monotonic()
         self.mic_frames = None
@@ -304,8 +306,14 @@ def _prepare(session):
 
 def _read_stdout(session):
     try:
-        for line in iter(session.proc.stdout.readline, b""):
-            session.io_q.put(line)
+        stream = session.proc.stdout
+        while True:
+            turn = None if session.hold else session.turn
+            line = stream.readline()
+            if not line:
+                break
+            if turn is not None and not session.hold:
+                session.io_q.put((turn, line))
     except Exception:
         pass
     finally:
@@ -339,10 +347,10 @@ def _live_loop(session):
             _complete(session, IDLE_ERROR)
             return
         try:
-            line = session.io_q.get(timeout=0.2)
+            packet = session.io_q.get(timeout=0.2)
         except queue.Empty:
             continue
-        if line is None:
+        if packet is None:
             if session.stop.is_set():
                 _flush_publish(session)
                 return
@@ -352,7 +360,8 @@ def _live_loop(session):
                 code = proc.poll()
             _complete(session, _exit_error(code))
             return
-        if session.hold or session.stop.is_set():
+        turn, line = packet
+        if turn != session.turn or session.hold or session.stop.is_set():
             continue
         frame = _parse_line(line)
         if frame is None or not _allow(session, frame.get("source")):
@@ -406,6 +415,8 @@ def _service_commands(session):
             return False
         if kind == "flush":
             _flush_publish(session)
+            # 结清旧流再换段。积压和跨边界读入的帧不能归到下一位发言人。
+            session.turn += 1
             event.set()
             continue
         if kind == "stop":
@@ -420,16 +431,18 @@ def _idle(session):
     return session.mode == "live" and time.monotonic() - session.last_poll > IDLE_SECONDS
 
 
-def _allow(session, source):
-    if source not in ("mic", "game"):
+def _allowed_source(session, game, source):
+    if not game or game["status"] != "live":
         return False
+    seat = game["selected_seat"]
+    if source == "game":
+        return seat is not None
+    return source == "mic" and (session.mode == "demo" or seat is None or seat == game["my_seat"])
+
+
+def _allow(session, source):
     with db.lock:
-        game = db.get_game(db.connect(), session.game_id)
-        if game is None or game["status"] != "live":
-            return False
-        if source == "game" and game["selected_seat"] is None:
-            return False
-    return True
+        return _allowed_source(session, db.get_game(db.connect(), session.game_id), source)
 
 
 def _feed_pcm(session, source, ts_ms, pcm):
@@ -461,8 +474,20 @@ def _flush_publish(session):
     try:
         events = session.engine.flush()
     except Exception:
+        if session.hold:
+            # 换人时无法清空旧流，让采集线程走异常暂停，禁止沿用残留的识别状态。
+            session.engine = None
+            raise
         return
     publish(session, events)
+
+
+# 只处理新产生的实时转写。验人同音词需同时命中角色或时间及查验语境。
+_CHECK = re.compile(r"((?:预言家|昨晚|昨夜|昨天晚上|首夜)的?)(?:演员|艳人|演人|言人|燕人)(?=结果)")
+
+
+def _correct_speech(text):
+    return _CHECK.sub(r"\1验人", text.replace("大龙牌", "大狼牌"))
 
 
 def publish(session, events):
@@ -470,22 +495,28 @@ def publish(session, events):
         return
     with db.lock:
         conn = db.connect()
+        game = db.get_game(conn, session.game_id)
+        if not game or game["status"] != "live" or session is not current():
+            return
         interim = db.interims.setdefault(session.game_id, {"mic": "", "game": ""})
         finals = []
         for event in events:
             source = event["source"]
-            if source not in interim:
+            if not _allowed_source(session, game, source):
                 continue
+            text = event.get("text") or ""
+            if session.mode == "live":
+                text = _correct_speech(text)
             if event.get("final"):
-                finals.append(event)
+                finals.append((source, text))
                 interim[source] = ""
             else:
-                interim[source] = event.get("text") or ""
+                interim[source] = text
         if not finals:
             return
         with db.transaction(conn):
-            for event in finals:
-                db.append_final(conn, session.game_id, event["source"], event.get("text") or "")
+            for source, text in finals:
+                db.append_final(conn, session.game_id, source, text)
 
 
 def _complete(session, error):

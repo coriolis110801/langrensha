@@ -262,9 +262,10 @@ class VisionTests(unittest.TestCase):
         self.assertEqual(self.tick(token, 3)["seat"], 1)
         self.assertEqual(self.flush.call_count, 2)
         self.assertTrue(capture._allow(session, "game"))
+        self.assertFalse(capture._allow(session, "mic"))
         rows = db.list_segments(db.connect(), self.gid)
         self.assertEqual([(r["seq"], r["channel"], r["seat"], r["text"]) for r in rows], [
-            (1, "game", 2, "game"), (1, "mic", 7, "mic"), (2, "mic", 7, "mic"),
+            (1, "game", 2, "game"), (2, "mic", 7, "mic"),
             (3, "game", 1, ""), (3, "mic", 7, "")])
         self.read.side_effect = frames.FrameError("读取超时")
         self.assertIsNone(self.tick(token, 4)["seat"])
