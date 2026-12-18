@@ -22,6 +22,7 @@ class AnalystTests(unittest.TestCase):
         before = """
         const assert = require("node:assert/strict");
         const app = {}, document = {hidden:false}, window = {addEventListener(){}};
+        const renderTimeline = () => {};
         class Node {
           constructor(text=""){ this.textContent=text; this.children=[]; }
           append(...nodes){ this.children.push(...nodes); }

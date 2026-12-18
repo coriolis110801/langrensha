@@ -200,6 +200,10 @@
     .times { margin: 0.25rem 0; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
     .final, .hand { margin: 0.2rem 0; white-space: pre-wrap; word-break: break-word; }
     .hand { color: var(--muted); font-size: 13px; }
+    .speech > .final { line-height: 1.65; }
+    .speech > .view { color: var(--green); margin: .45rem 0; }
+    .speech > details { margin-top: .45rem; font-size: 13px; }
+    .fragment { border-top: 1px solid var(--line); margin-top: .45rem; padding: .45rem 0; }
     .linkish {
       border: 0;
       background: transparent;
@@ -1322,6 +1326,13 @@
         if (state.key === key) return;
         state.key = key;
         renderSituation(data);
+        if (state.gid) {
+          // 只在当前分析会话中借用已有结果。卡片还要逐条核对引用，不能按座号套用整局摘要。
+          state.views = updated_ms ? [...(data.situation?.positions || []), ...players]
+            .filter(p => p.view || p.summary)
+            .map(p => ({ seat: p.seat, text: p.view || p.summary, refs: p.refs.map(ref => [ref, references[ref]]) })) : [];
+          renderTimeline();
+        }
         const root = ai("results");
         root.replaceChildren();
         function cite(card, item) {
@@ -1400,6 +1411,7 @@
         ai("stamp").textContent = "";
         ai("status").textContent = message;
         paintAnalysis();
+        if (state?.views) renderTimeline();
       }
 
       async function updateAnalysis(state, op) {
@@ -1549,17 +1561,22 @@
         if (root.hidden) return;
         const player = data?.players?.find(p => p.seat === playerSeat);
         let shown = [];
-        if (row && view === "timeline") {
-          // 档案已去掉与音频重叠的观察。保留全部原始音频段，包括未绑定座号的旧段。
+        const views = row && analyst?.gid === row.id ? analyst.views : null;
+        if (row && (view === "timeline" || view === "players")) {
+          // 档案已去掉与音频重叠的观察。两页都取带纠词原文的音频段，空的待命麦不算本人发言。
+          const filter = view === "players" ? playerSeat : app.filter === "all" ? null : Number(app.filter);
           const observations = data.players.flatMap(p => p.speeches.filter(s => s.channel === "observation"));
           shown = data.segments.concat(observations)
-            .filter(s => app.filter === "all" || s.seat === Number(app.filter))
+            .filter(s => (filter == null || s.seat === filter) &&
+              (s.channel !== "mic" || s.end_ms != null || s.text || s.note || s.originals?.length))
             .sort((a, b) => a.start_ms - b.start_ms);
-        } else if (player && view === "players") shown = player.speeches;
+        }
         const key = JSON.stringify([row?.id, view, app.filter, view === "votes" ? [data?.votes, data?.pending_ballots] :
-          view === "board" ? [data?.board,data?.claims,data?.warnings] : view === "players" ? [player,data?.claims] : shown]);
+          view === "board" ? [data?.board,data?.claims,data?.warnings] :
+          [row?.status, shown, views, view === "players" && [player?.seat,player?.cast,player?.received,player?.claim_ids,data?.claims]]]);
         if (key === app.timelineKey) return;
         app.timelineKey = key;
+        const expanded = new Set(Array.from(root.querySelectorAll("details[open][data-detail]"), item => item.dataset.detail));
         root.replaceChildren();
         if (!row) {
           root.append(el("p", "empty", "还没有对局。先选择我的座位，再开局或开始演示。"));
@@ -1569,8 +1586,16 @@
         if (view === "votes") return renderVotes(root, data);
         if (view === "players") renderPlayer(root, player);
         if (!shown.length) root.append(el("p", "empty", "暂无发言。"));
-        let last, group;
+        const turns = new Map();
         for (const seg of shown) {
+          const known = Number.isInteger(seg.seat) && seg.seat >= 1 && seg.seat <= 12;
+          const id = JSON.stringify([row.id, seg.day, seg.round, seg.phase, known ? seg.seat : "unknown-" + seg.id]);
+          if (!turns.has(id)) turns.set(id, []);
+          turns.get(id).push(seg);
+        }
+        let last, group;
+        for (const [id, parts] of turns) {
+          const seg = parts[0];
           const head = "第 " + seg.day + " 天 · 第 " + seg.round + " 轮 · " + phaseName(seg.phase);
           if (head !== last) {
             last = head;
@@ -1578,12 +1603,72 @@
             group.append(el("h3", "", head));
             root.append(group);
           }
-          group.append(segmentCard(seg, row));
+          group.append(speechCard(id, parts, row, views));
+        }
+        for (const item of root.querySelectorAll("details[data-detail]")) {
+          if (expanded.has(item.dataset.detail)) item.open = true;
         }
       }
 
-      function segmentCard(seg, row) {
-        var card = el("article", "card " + (seg.channel === "mic" ? "mic" : "game"));
+      function speechTimes(parts, row) {
+        // 已按开始时间排序。只累计尚未覆盖的区间，活动音频由 tick 续计，观察按最后确认时间计。
+        const start = parts[0].start_ms, times = el("p", "times"), duration = el("span");
+        let end = start, elapsed = 0, open = false;
+        for (const s of parts) {
+          const from = Math.max(end, s.start_ms);
+          if (s.end_ms == null) {
+            open = true;
+            if (s.channel !== "observation" && row.status === "live" && s.start_ms > 100000000000) {
+              duration.dataset.start = String(from);
+              duration.dataset.elapsed = String(elapsed);
+              elapsed += Math.max(0, Date.now() - from);
+              break;
+            }
+          }
+          end = Math.max(from, s.end_ms ?? s.start_ms + (s.duration_ms || 0));
+          elapsed += end - from;
+        }
+        duration.textContent = "时长 " + fmtDur(elapsed);
+        times.append(el("span", "", "开始 " + fmtWhen(start)),
+          el("span", "", open ? "结束 进行中" : "结束 " + fmtWhen(end)), duration);
+        return times;
+      }
+
+      function speechCard(id, parts, row, views) {
+        const first = parts[0], mine = first.seat === row.my_seat;
+        const card = el("article", "card speech " + (mine ? "mic" : "game"));
+        const onlyObserved = parts.every(s => s.channel === "observation");
+        const header = el("header");
+        header.append(el("strong", "", (first.seat >= 1 && first.seat <= 12 ? seatName(first.seat) : "座位未知") +
+          (mine ? "（我）" : "") + (onlyObserved ? " · 仅观察，无音频" : "")));
+        card.append(header, speechTimes(parts, row));
+        // 同一次本人发言优先用麦稿。游戏声可能是回声，仍保留在原始片段中，可单独核对、修改。
+        const mic = new Set(parts.filter(s => mine && s.channel === "mic" && s.text && s.seq != null).map(s => s.seq));
+        const primary = parts.filter(s => s.text && !(s.channel === "game" && mic.has(s.seq)));
+        if (!onlyObserved) card.append(el("p", "final", primary.map(s => s.text).join("\n") || "暂无转写"));
+        if (parts.some(s => s.channel === "game" && s.text && mic.has(s.seq)))
+          card.append(el("p", "hint", "本人发言优先显示麦克风稿，同段游戏声可展开核对。"));
+        const notes = parts.filter(s => s.note).map(s => s.note);
+        if (notes.length) card.append(el("p", "hand", "手记　" + notes.join("\n")));
+        if (views?.length && primary.length) {
+          // 与分析返回的发言标签、原文一起核对，避免手改后旧观点短暂挂到新稿。
+          const phase = {election:"警上", day:"警下", last_words:"遗言"}[first.phase] || "发言";
+          const label = "第" + first.day + "天第" + first.round + "轮 " + phase + " " + first.seat + "号 · ";
+          const refs = new Map(primary.filter(s => s.end_ms != null).map(s => ["S" + s.id, label + s.text.trim()]));
+          const opinion = views.find(p => p.seat === first.seat && p.refs.length &&
+            p.refs.every(([ref, source]) => source?.source === "speech" && refs.has(ref) && refs.get(ref) === source.text));
+          if (opinion) card.append(el("p", "view", "AI 观点 · " + opinion.text));
+        }
+        const details = el("details");
+        details.dataset.detail = id;
+        details.append(el("summary", "", "原始片段 · " + parts.length + " 段" + (onlyObserved ? "" : " · 核对与修改")));
+        for (const seg of parts) details.append(segmentDetail(seg, row));
+        card.append(details);
+        return card;
+      }
+
+      function segmentDetail(seg, row) {
+        var card = el("div", "fragment");
         var header = document.createElement("header");
         const observation = seg.channel === "observation";
         var channel = seg.channel === "mic" ? "麦" : "游戏";
@@ -1594,21 +1679,13 @@
           edit.addEventListener("click", function () { openEditor(seg); });
           header.appendChild(edit);
         }
-        card.appendChild(header);
-        var times = el("p", "times");
-        var open = seg.end_ms == null;
-        var dur = open && !observation && seg.start_ms > 100000000000 && row.status === "live" ? Math.max(0, Date.now() - seg.start_ms) : seg.duration_ms;
-        var durNode = el("span", "", "时长 " + fmtDur(dur));
-        if (open && !observation && seg.start_ms > 100000000000 && row.status === "live") durNode.dataset.start = String(seg.start_ms);
-        times.appendChild(el("span", "", "开始 " + fmtWhen(seg.start_ms)));
-        times.appendChild(el("span", "", open ? "结束 进行中" : "结束 " + fmtWhen(seg.end_ms)));
-        times.appendChild(durNode);
-        card.appendChild(times);
+        card.append(header, speechTimes([seg], row));
         if (observation) return card;
         card.appendChild(el("p", "final", "终稿：" + (seg.text || "（空）")));
         if (seg.originals?.length) {
           const sources = { paraformer: "Paraformer", fallback: "Sherpa 回退", sherpa: "Sherpa" };
           const details = el("details");
+          details.dataset.detail = row.id + "/original/" + seg.id;
           const last = seg.originals.at(-1);
           details.append(el("summary", "hint", "核对纠词前原文 · " +
             (last.review?.accepted ? "MiniMax ASR" : sources[last.asr])));
@@ -1625,8 +1702,8 @@
 
       function tick() {
         document.querySelectorAll("[data-start]").forEach(function (node) {
-          var start = Number(node.getAttribute("data-start"));
-          node.textContent = "时长 " + fmtDur(Math.max(0, Date.now() - start));
+          const elapsed = Number(node.dataset.elapsed) + Math.max(0, Date.now() - Number(node.dataset.start));
+          node.textContent = "时长 " + fmtDur(elapsed);
         });
       }
 
