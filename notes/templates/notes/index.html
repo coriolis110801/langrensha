@@ -139,14 +139,8 @@
     .ghost, .act, .primary, .demo-btn { width: 100%; margin-top: 0.35rem; padding: 0.32rem 0.4rem; }
     .primary { background: var(--green); border-color: var(--green); color: #f6f1e6; font-weight: 650; }
     .demo-btn { background: transparent; border-color: var(--green-2); color: var(--green); }
-    .check {
-      display: flex;
-      gap: 0.35rem;
-      align-items: flex-start;
-      margin-top: 0.45rem;
-      font-size: 12px;
-    }
-    .check input { margin-top: 0.15rem; accent-color: var(--green); }
+    #btn-new { padding: 0.58rem; font-size: 1.05rem; }
+    #quick-notice { color: var(--ink); }
     label.field { display: block; margin-top: 0.35rem; font-size: 12px; color: var(--muted); }
     select, textarea {
       width: 100%;
@@ -261,8 +255,6 @@
     }
     #analysis summary { color: var(--green); cursor: pointer; }
     #analysis details p { white-space: pre-wrap; }
-    #analysis .check { font-size: 13px; }
-    #analysis .check input { flex: none; }
     #analysis .strip button { max-width: 100%; }
     #analysis h2 { font-size: 14px; margin-top: 1rem; }
     #analysis .score { color: var(--green); font-weight: 650; }
@@ -290,7 +282,19 @@
       <section>
         <h2 id="mine-label">我的座位</h2>
         <div id="mine-seats" class="seats"></div>
-        <button type="button" id="btn-new" class="act">开新局</button>
+        <p id="quick-notice" class="hint">请先取得参与者同意。开局会识别画面，确认发言人后转写麦克风和游戏声音。M4 会经 Mac mini 将本局已结束的转写（含本人）、票型、板子和玩家说法发给 MiniMax，自动更新会消耗额度。</p>
+        <button type="button" id="btn-new" class="primary" aria-describedby="quick-notice" disabled>一键开局</button>
+      </section>
+
+      <section>
+        <button type="button" id="btn-start" class="primary" aria-describedby="quick-notice" disabled>开启语音转写</button>
+        <button type="button" id="btn-pause" class="act" hidden>暂停转写</button>
+        <button type="button" id="btn-resume" class="act" aria-describedby="quick-notice" hidden>恢复语音转写</button>
+        <p id="start-hint" class="hint" role="status"></p>
+        <button type="button" id="btn-cancel-wait" class="act" hidden>取消等待</button>
+        <button type="button" id="analysis-quick" class="primary" aria-describedby="quick-notice" disabled>开启 M4 分析</button>
+        <button type="button" id="analysis-quick-stop" class="act" hidden>关闭 M4 分析</button>
+        <p class="hint" id="analysis-quick-status" role="status"></p>
       </section>
 
       <section>
@@ -310,23 +314,15 @@
           <button id="vision-disable" class="act" hidden>关闭</button>
         </div>
         <p id="vision-guide" class="hint" hidden>请让 MuMu 竖屏显示「【N号】发言中」。连续两帧同号后选座。</p>
-        <p class="hint">手动选座或修正阶段会暂停识别。请并排显示笔记和游戏，隐藏页面会关闭识别。开启识别不会启动录音，关闭识别也不会停止录音。</p>
+        <p class="hint">手动选座或修正阶段会暂停识别。请并排显示笔记和游戏，隐藏页面会关闭识别。单独开启识别不会启动录音，关闭识别也不会停止录音。</p>
       </section>
 
       <section>
-        <label class="check">
-          <input id="consent" type="checkbox">
-          <span>参与者已同意采集麦克风和游戏声音</span>
-        </label>
-        <p id="start-hint" class="hint"></p>
-        <button type="button" id="btn-start" class="primary">开始采集</button>
-        <button type="button" id="btn-pause" class="act">暂停</button>
-        <button type="button" id="btn-resume" class="act">恢复</button>
         <button type="button" id="btn-day" class="act">下一天</button>
         <button type="button" id="btn-round" class="act">下一轮</button>
         <button type="button" id="btn-stop" class="act">结束本局</button>
         <button type="button" id="btn-demo" class="demo-btn">演示新局</button>
-        <p class="hint">演示使用内置样音识别，样音不播出声音，不采集现场，不必勾选同意。</p>
+        <p class="hint">演示使用内置样音识别，样音不播出声音，不采集现场。</p>
       </section>
 
       <section>
@@ -390,12 +386,9 @@
           <article class="card">
             <strong id="analysis-game"></strong>
             <div id="analysis-real" hidden>
-              <label class="check">
-                <input type="checkbox" id="analysis-consent" autocomplete="off">
-                <span>我确认有权将本局已结束的转写（含我自己的发言）、票型、板子和玩家说法经 Mac mini 发给 MiniMax。文字已做遮盖处理，仍可能残留个人信息。</span>
-              </label>
+              <p class="hint">请确认有权将本局已结束的转写（含我自己的发言）、票型、板子和玩家说法经 Mac mini 发给 MiniMax。文字已做遮盖处理，仍可能残留个人信息。</p>
               <p class="hint">证据变化后自动更新，每次调用均可能产生费用。分析和录音分别开关。</p>
-              <div class="strip"><button id="analysis-enable" class="seat start" disabled>开启本局分析</button></div>
+              <div class="strip"><button id="analysis-enable" class="seat start" disabled>开启 M4 分析</button></div>
             </div>
           </article>
           <article class="card">
@@ -487,8 +480,7 @@
         actionError: "",
         historyKey: "",
         timelineKey: "",
-        editorId: null,
-        consentGameId: null
+        editorId: null
       };
       var epoch = 0;
       var polling = null;
@@ -588,7 +580,8 @@
       }
 
       const v = name => document.getElementById("vision-" + name);
-      let session = null, pending = false, nextFrame, nextInspect;
+      let session = null, pending = null, nextFrame, nextInspect;
+      let opening = null, voiceWait = null;
       let inspecting = false;
 
       function stopFrames() {
@@ -624,9 +617,9 @@
         v("panel").hidden = !available;
         v("guide").hidden = session?.mode !== "running";
         v("number").hidden = !!session;
-        v("number").disabled = !available || pending || app.busy;
+        v("number").disabled = !available || !!pending || app.busy;
         v("reuse").hidden = session?.mode !== "paused";
-        v("reuse").disabled = pending || app.busy;
+        v("reuse").disabled = !!pending || app.busy;
         v("disable").hidden = !session;
         v("status").textContent = session?.status || (v("warning").textContent ? "识别已停止" : "未开启");
       }
@@ -653,7 +646,14 @@
         });
       }
 
+      function cancelVoice() {
+        if (!voiceWait) return;
+        voiceWait = null;
+        paintControls();
+      }
+
       function closeVision(message = "") {
+        cancelVoice();
         stopFrames();
         const old = session;
         session = null;
@@ -663,6 +663,7 @@
       }
 
       function suspendVision(message = "") {
+        cancelVoice();
         if (!session) return;
         if (session.mode !== "running") {
           if (session.mode !== "paused") closeVision(message);
@@ -688,12 +689,12 @@
           state.mode = "resuming";
           state.status = "正在继续识别…";
         }
-        pending = true;
-        paintVision();
         try {
           const fields = op === "tick" ? { seq: ++state.seq } : {};
           const started = performance.now();
-          const data = await visionRequest(op, state, fields);
+          pending = visionRequest(op, state, fields);
+          paintVision();
+          const data = await pending;
           if (state !== session) {
             if (data.token) discard({ id: state.id, token: data.token });
             return;
@@ -709,6 +710,8 @@
               state.seat = data.seat;
               if (!app.busy && (polling || game()?.selected_seat !== data.seat)) poll(state);
             }
+            if (!data.warning && Number.isInteger(data.seat) && data.seat >= 1 && data.seat <= 12)
+              submitVoice(state);
             delay = data.warning ? 1000 : Math.max(0, Math.ceil(250 - (performance.now() - started)));
           } else {
             Object.assign(state, { mode: "running", token: data.token, seq: 0,
@@ -725,7 +728,7 @@
           if (op === "tick" && error.status === 409) suspendVision(message);
           else closeVision(message);
         } finally {
-          pending = false;
+          pending = null;
           paintVision();
         }
       }
@@ -733,7 +736,11 @@
       v("number").onclick = () => recognize("number");
       v("reuse").onclick = () => recognize("reuse");
       v("disable").onclick = () => closeVision();
-      window.addEventListener("pagehide", () => closeVision());
+      function leaveGame() {
+        if (opening) opening.cancelled = true;
+        closeVision(game()?.status === "live" && document.hidden ? "页面曾隐藏，识别已关闭。录音仍在继续，请核对发言人。" : "");
+      }
+      window.addEventListener("pagehide", leaveGame);
 
       function act(op, fields) {
         if (op === "new_game" || op === "stop") { stopAnalysis(); closeVision(); }
@@ -783,7 +790,8 @@
               if (byId("editor").open) byId("editor").close();
               if (byId("correct").open) byId("correct").close();
             }
-            if (gid !== app.consentGameId) resetConsent(gid);
+            if (voiceWait && (voiceWait.id !== gid || voiceWait.status !== data.game?.status || !canRecognize()))
+              cancelVoice();
             if (!app.mySeatTouched && app.mySeatPick == null && data.game) app.mySeatPick = data.game.my_seat;
             paint();
           });
@@ -841,11 +849,6 @@
         paintError();
       }
 
-      function resetConsent(gid) {
-        app.consentGameId = gid == null ? null : gid;
-        document.getElementById("consent").checked = false;
-      }
-
       function paintSeats() {
         var row = game();
         var speaker = row ? row.selected_seat : null;
@@ -879,25 +882,25 @@
         var idleLive = !!row && status === "idle" && (row.mode == null || row.mode === "live");
         var hasMine = app.mySeatPick != null;
         var hasSeat = !!(row && row.selected_seat != null);
-        var hasConsent = document.getElementById("consent").checked;
+        var canStart = hasSeat || canRecognize();
         var demoRow = isDemo(row);
-        setDisabled("btn-new", app.busy || anyLive() || !hasMine);
-        setDisabled("btn-start", app.busy || !idleLive || blocked || !hasSeat || !hasConsent);
+        setDisabled("btn-new", opening || voiceWait || app.busy || anyLive() || !hasMine);
+        byId("btn-start").hidden = !!voiceWait || status === "live" || status === "paused";
+        byId("btn-pause").hidden = status !== "live";
+        byId("btn-pause").textContent = demoRow ? "暂停演示" : "暂停转写";
+        byId("btn-resume").hidden = !!voiceWait || status !== "paused";
+        byId("btn-resume").textContent = demoRow ? "恢复演示" : "恢复语音转写";
+        byId("btn-cancel-wait").hidden = !voiceWait;
+        setDisabled("btn-start", app.busy || !idleLive || blocked || !canStart);
         setDisabled("btn-pause", app.busy || status !== "live");
-        setDisabled("btn-resume", app.busy || status !== "paused" || blocked || (!demoRow && (!hasSeat || !hasConsent)));
+        setDisabled("btn-resume", app.busy || status !== "paused" || blocked || (!demoRow && !canStart));
         setDisabled("btn-day", app.busy || !row || status === "stopped");
         setDisabled("btn-round", app.busy || !row || status === "stopped");
         setDisabled("btn-stop", app.busy || !row || status === "stopped");
         setDisabled("btn-demo", app.busy || anyLive() || !hasMine);
-        var hint = "";
-        if (!hasMine && !anyLive()) {
-          hint = "请先选择我的座位，再开局或演示。";
-        } else if ((idleLive || (status === "paused" && !demoRow)) && !blocked) {
-          if (!hasSeat && !hasConsent) hint = "请先选择当前发言人并勾选参与者同意。";
-          else if (!hasSeat) hint = "请先选择当前发言人。";
-          else if (!hasConsent) hint = "请先勾选参与者同意。";
-        }
-        document.getElementById("start-hint").textContent = hint;
+        byId("start-hint").textContent = voiceWait ? "等待识别发言人，尚未录音。" :
+          !hasMine && !anyLive() ? "请先选择我的座位。" :
+          (idleLive || (status === "paused" && !demoRow)) && !canStart ? "请先指定当前发言人。" : "";
         paintSeats();
       }
 
@@ -1185,17 +1188,18 @@
       }
 
       const ai = name => byId("analysis-" + name);
-      let analyst = null, consentId = null;
+      let analyst = null;
 
       function paintAnalysis() {
         const gid = canRecognize() ? game().id : null;
-        if (consentId !== gid) ai("consent").checked = false;
-        consentId = gid;
         ai("start").hidden = !!analyst;
         ai("controls").hidden = ai("help").hidden = !analyst;
         ai("real").hidden = !gid;
         ai("game").textContent = gid ? "第 " + gid + " 局 · 自动分析" : "开启本局分析需先进入最新且未结束的对局。";
-        ai("enable").disabled = !gid || !ai("consent").checked || app.busy;
+        ai("enable").disabled = ai("quick").disabled = !gid || app.busy || !!analyst;
+        ai("quick").hidden = !!analyst;
+        ai("quick-stop").hidden = !analyst;
+        ai("quick-status").textContent = ai("status").textContent;
         ai("demo").disabled = app.busy;
         ai("mode").textContent = analyst ? analyst.gid ? "第 " + analyst.gid + " 局" : "虚构演示" : "";
         ai("mark").textContent = analyst ? analyst.failed ? " · 失败" : analyst.ready ? " · 已更新" : " · 已开启" : "";
@@ -1281,7 +1285,6 @@
         analyst = null;
         clearTimeout(state?.timer);
         releaseAnalysis(state);
-        ai("consent").checked = false;
         ai("results").replaceChildren();
         ai("status").textContent = message;
         paintAnalysis();
@@ -1335,20 +1338,18 @@
 
       function beginAnalysis(demo) {
         if (analyst || app.busy || document.hidden) return;
-        if (!demo && (!canRecognize() || consentId !== game().id || !ai("consent").checked)) return;
+        if (!demo && !canRecognize()) return;
         analyst = { gid: demo ? null : game().id };
-        ai("consent").checked = false;
         ai("status").textContent = "正在开启分析…";
         updateAnalysis(analyst, demo ? "demo" : "enable");
       }
 
-      ai("consent").onchange = paintAnalysis;
-      ai("enable").onclick = () => beginAnalysis(false);
+      ai("quick").onclick = ai("enable").onclick = () => beginAnalysis(false);
       ai("demo").onclick = () => beginAnalysis(true);
       ai("retry").onclick = () => {
         if (analyst?.failed) updateAnalysis(analyst, analyst.disconnected ? "poll" : "refresh");
       };
-      ai("stop").onclick = () => stopAnalysis();
+      ai("quick-stop").onclick = ai("stop").onclick = () => stopAnalysis();
       window.addEventListener("pagehide", () => stopAnalysis());
 
       let view = "timeline", playerSeat = 1;
@@ -1561,48 +1562,62 @@
         });
       }
 
-      function createGame() {
-        if (app.mySeatPick == null) {
-          fail("请先选择我的座位");
-          return;
+      async function createGame() {
+        if (app.busy || opening || voiceWait || document.hidden || anyLive() || app.mySeatPick == null) return;
+        const intent = opening = {};
+        const seat = app.mySeatPick;
+        let gid;
+        try {
+          await run(async () => {
+            const created = await act("new_game", { my_seat: seat });
+            if (!created || intent.cancelled) return poll();
+            gid = app.viewId = created.game_id;
+            app.historyKey = app.timelineKey = "";
+            await poll();
+          });
+          if (!gid || intent.cancelled || document.hidden) return;
+          if (!canRecognize() || game().id !== gid || game().status !== "idle")
+            return fail("已开局，未能确认本局状态。请核对后分别开启识别、转写和分析。");
+          beginAnalysis(false);
+          await requestVoice("start", true);
+        } finally {
+          opening = null;
+          paintControls();
         }
-        if (anyLive()) {
-          fail("已有进行中的局");
-          return;
-        }
-        return act("new_game", { my_seat: app.mySeatPick }).then(function (created) {
-          if (!created) return poll();
-          app.viewId = created.game_id;
-          resetConsent(created.game_id);
-          app.historyKey = "";
-          app.timelineKey = "";
-          return poll();
-        });
       }
 
-      function startLive() {
-        var row = game();
-        if (!row) {
-          fail("请先开局");
-          return;
-        }
-        if (row.status !== "idle" || (row.mode != null && row.mode !== "live")) {
-          fail("当前状态不能开始采集");
-          return;
-        }
-        if (!document.getElementById("consent").checked) {
-          fail("请先勾选参与者同意");
-          return;
-        }
-        if (row.selected_seat == null) {
-          fail("请先选择当前发言人");
-          return;
-        }
-        if (liveElsewhere(row.id)) {
-          fail("已有进行中的局");
-          return;
-        }
-        return act("start", { game_id: row.id, consent: true }).then(function () { return poll(); });
+      async function requestVoice(op, newGame = false) {
+        const row = game();
+        if (app.busy || voiceWait || document.hidden || !row || liveElsewhere(row.id) ||
+            (app.viewId != null && app.viewId !== row.id) ||
+            row.status !== (op === "start" ? "idle" : "paused")) return;
+        if (op === "resume" && isDemo(row))
+          return run(() => act("start_demo", { game_id: row.id, consent: true }).then(() => poll()));
+        if (isDemo(row)) return;
+        const wait = voiceWait = { id: row.id, status: row.status, op };
+        if (!newGame && row.selected_seat != null) return submitVoice();
+        paintControls();
+        // 旧局或暂停前的请求可能还没返回，等它释放识别通道再启动本局。
+        if (pending) await pending.catch(() => {});
+        if (voiceWait !== wait) return;
+        if (document.hidden || !canRecognize() || game().id !== wait.id) return cancelVoice();
+        if (!session) await recognize("number");
+        else if (session.mode === "paused") await recognize("reuse");
+      }
+
+      function submitVoice(state) {
+        const wait = voiceWait;
+        if (!wait || wait.queued || app.busy) return;
+        wait.queued = true;
+        return run(async () => {
+          if (voiceWait !== wait) return;
+          if (document.hidden || game()?.id !== wait.id || game().status !== wait.status ||
+              liveElsewhere(wait.id) || (state && (state !== session || state.id !== wait.id || !canRecognize())))
+            return cancelVoice();
+          voiceWait = null;
+          await act(wait.op, { game_id: wait.id, consent: true });
+          await poll();
+        });
       }
 
       function pause() {
@@ -1612,30 +1627,6 @@
           return;
         }
         return act("pause", { game_id: row.id }).then(function () { return poll(); });
-      }
-
-      function resume() {
-        var row = game();
-        if (!row || row.status !== "paused") {
-          fail("当前不能恢复");
-          return;
-        }
-        if (liveElsewhere(row.id)) {
-          fail("已有进行中的局");
-          return;
-        }
-        if (isDemo(row)) {
-          return act("start_demo", { game_id: row.id, consent: true }).then(function () { return poll(); });
-        }
-        if (!document.getElementById("consent").checked) {
-          fail("请先勾选参与者同意");
-          return;
-        }
-        if (row.selected_seat == null) {
-          fail("请先选择当前发言人");
-          return;
-        }
-        return act("resume", { game_id: row.id, consent: true }).then(function () { return poll(); });
       }
 
       function advance(op) {
@@ -1668,7 +1659,6 @@
         return act("new_game", { my_seat: app.mySeatPick }).then(function (created) {
           if (!created) return poll();
           app.viewId = created.game_id;
-          resetConsent(created.game_id);
           app.historyKey = "";
           app.timelineKey = "";
           return act("start_demo", { game_id: created.game_id, consent: true }).then(function () { return poll(); });
@@ -1744,7 +1734,7 @@
           if (!row || (row.status !== "live" && row.status !== "paused")) return;
           event.preventDefault();
           if (row.status === "live") run(pause);
-          else run(resume);
+          else requestVoice("resume");
           return;
         }
         var lower = key.toLowerCase();
@@ -1771,31 +1761,26 @@
         opt.textContent = String(n);
         editSeat.appendChild(opt);
       }
-      document.getElementById("btn-new").addEventListener("click", function () { run(createGame); });
-      document.getElementById("btn-start").addEventListener("click", function () { run(startLive); });
+      document.getElementById("btn-new").addEventListener("click", createGame);
+      document.getElementById("btn-start").addEventListener("click", () => requestVoice("start"));
       document.getElementById("btn-pause").addEventListener("click", function () { run(pause); });
-      document.getElementById("btn-resume").addEventListener("click", function () { run(resume); });
+      document.getElementById("btn-resume").addEventListener("click", () => requestVoice("resume"));
       document.getElementById("btn-day").addEventListener("click", function () { run(function () { return advance("next_day"); }); });
       document.getElementById("btn-round").addEventListener("click", function () { run(function () { return advance("next_round"); }); });
       document.getElementById("btn-stop").addEventListener("click", function () { run(stop); });
       document.getElementById("btn-demo").addEventListener("click", function () { run(demo); });
       document.getElementById("clear-speaker").addEventListener("click", function () { pickSpeaker(null); });
-      document.getElementById("consent").addEventListener("change", function () {
-        app.actionError = "";
-        paintControls();
-        paintError();
-      });
+      byId("btn-cancel-wait").onclick = cancelVoice;
       document.getElementById("history").addEventListener("change", function (event) {
         if (document.getElementById("editor").open) {
           event.target.value = app.viewId == null ? "" : String(app.viewId);
           fail("请先完成或取消正在修改的发言");
           return;
         }
-        closeVision();
+        leaveGame();
         stopAnalysis();
         app.viewId = event.target.value === "" ? null : Number(event.target.value);
         app.actionError = "";
-        resetConsent(app.viewId);
         app.historyKey = "";
         app.timelineKey = "";
         paintControls();
@@ -1830,7 +1815,7 @@
       }
       document.addEventListener("visibilitychange", function () {
         if (document.hidden) stopAnalysis();
-        if (document.hidden && session) closeVision(game()?.status === "live" ? "页面曾隐藏，识别已关闭。录音仍在继续，请核对发言人。" : "页面曾隐藏，识别已关闭。");
+        if (document.hidden) leaveGame();
         else if (!document.hidden && !polling) poll();
       });
       paint();
