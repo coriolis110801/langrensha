@@ -1,4 +1,4 @@
-"""在内存中从竖屏「【N号】发言中」标签读取座号。"""
+"""在内存中从竖屏普通或警上发言标签读取座号。"""
 
 from io import BytesIO
 from math import isclose
@@ -16,10 +16,22 @@ _GLYPHS = (
     (107, 47, "000044580000718e8e8e8e7500808080800c00606060600c20a3555599201cb08080a41c"),
     (162, 43, "000054400000ae71a79a71aeb600604900b6db80b0a480db280060490028000054400000"),
 )
+# 「警上」占 106 像素，后续「发言中」沿用原字形。
+_ELECTION_GLYPHS = (
+    _GLYPHS[0],
+    (53, 48, "688c90588860a38a836e9544485888685874489f9f9f9f5c008e8e8e8e1c009440407c38"),
+    (107, 47, "00007b1c0000000092200000000092ab9f50000092200000000092200000808080808080"),
+    *((offset + 106, width, sample) for offset, width, sample in _GLYPHS[1:]),
+)
 
 
-def _matches(mask, origin, spans):
-    for (x, end), (offset, width, sample) in zip(spans, _GLYPHS):
+def _matches(mask, edges, i, glyphs):
+    if i + len(glyphs) > len(edges):
+        return False
+    origin = edges[i, 0]
+    for j, (offset, width, sample) in enumerate(glyphs):
+        # 「号」紧靠右括号左侧，剩余字形依次在右侧。
+        x, end = edges[i - 1 if j == 0 else i + j]
         if abs(x - origin - offset) > 5 or abs(end - x - width) > 5:
             return False
         glyph = Image.fromarray(mask[:, x:end].astype("uint8") * 255)
@@ -36,7 +48,7 @@ def _digits(mask):
         x, end = edges[i]
         return 12 <= end - x <= 19 and mask[:, x:end].sum(0).max() >= 42
 
-    # i 指向右括号。按「左括号、1 或 2 个数字、号、右括号、发、言、中」核对连续白列。
+    # i 指向右括号。只接受「【N号】发言中」和「【N号】警上发言中」。
     found = None
     for i in range(3, len(edges) - 3):
         if not bracket(i):
@@ -50,7 +62,7 @@ def _digits(mask):
             if any(not 8 <= end - x <= 29 or mask[:, x:end].any(1).sum() < 26
                    for x, end in spans):
                 continue
-            if not _matches(mask, right, edges[[i - 1, i + 1, i + 2, i + 3]]):
+            if not any(_matches(mask, edges, i, glyphs) for glyphs in (_GLYPHS, _ELECTION_GLYPHS)):
                 continue
             if found is not None:
                 return None

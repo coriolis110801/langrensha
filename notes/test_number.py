@@ -12,7 +12,7 @@ from PIL import Image, ImageDraw, ImageFont
 from notes.number import NumberDetector, read_number
 
 
-def _frame(text="8", shift=0, color="white"):
+def _frame(text="8", shift=0, color="white", election=False):
     image = Image.new("RGB", (1440, 2560), "#182034")
     draw = ImageDraw.Draw(image)
     x = 465 - 15 * (len(text) - 1) + shift
@@ -28,11 +28,36 @@ def _frame(text="8", shift=0, color="white"):
     for i, digit in enumerate(text):
         draw.text((x + 33 + 30 * i, y + 24), digit, fill=color, font=font, anchor="mm")
 
-    # 手画「号发言中」，独立于模块内的特征数据。
+    # 手画汉字，独立于模块内的特征数据。
     start = right - 51
     line(start, (7, 14), (7, 3), (37, 3), (37, 14), (7, 14))
     line(start, (0, 21), (44, 21), width=3)
     line(start, (12, 22), (9, 29), (35, 29), (33, 43), (29, 46), (19, 46))
+    if election:
+        # 警
+        start = right + 53
+        line(start, (0, 4), (24, 4), width=3)
+        for dx in (7, 17):
+            line(start, (dx, 0), (dx, 7), width=3)
+        line(start, (7, 7), (1, 15), width=3)
+        line(start, (5, 10), (22, 10), (21, 22), (17, 22), width=3)
+        line(start, (6, 14), (15, 14), (15, 20), (6, 20), (6, 14), width=3)
+        line(start, (32, 0), (25, 11), width=3)
+        line(start, (29, 6), (47, 6), width=3)
+        line(start, (42, 6), (36, 16), (26, 22), width=3)
+        line(start, (30, 9), (36, 16), (46, 22), width=3)
+        line(start, (21, 22), (24, 26), width=3)
+        line(start, (1, 26), (46, 26), width=3)
+        for dy in (31, 36):
+            line(start, (8, dy), (39, dy), width=3)
+        line(start, (9, 48), (9, 41), (38, 41), (38, 48))
+        line(start, (9, 47), (38, 47), width=3)
+        # 上
+        start = right + 107
+        line(start, (21, 1), (21, 46), width=5)
+        line(start, (21, 19), (43, 19), width=5)
+        line(start, (0, 46), (46, 46))
+        right += 106
     start = right + 53
     line(start, (11, 3), (6, 13), (47, 13))
     line(start, (23, 0), (17, 22), (10, 35), (1, 42))
@@ -82,6 +107,31 @@ class NumberTests(unittest.TestCase):
         for image in [*damaged, duplicate, _frame(color=(255, 255, 190)),
                       Image.new("RGB", (720, 1280)), _frame().resize((1080, 2160))]:
             self.assertIsNone(read_number(image))
+        self.run.assert_not_called()
+
+    def test_election_requires_two_frames_and_scales(self):
+        detector = NumberDetector()
+        self.run.return_value.stdout = b"1"
+        self.assertEqual(detector.update(_frame("1", -53, election=True)), (None, None))
+        self.assertEqual(detector.update(_frame("1", -27, election=True)), (1, None))
+        self.run.return_value.stdout = b"11"
+        for size in ((720, 1280), (1080, 1920), (2160, 3840)):
+            with self.subTest(size=size):
+                self.assertEqual(read_number(_frame("11", election=True).resize(size)), 11)
+
+    def test_election_requires_exact_prefix_and_complete_suffix(self):
+        frame = _frame("1", -53, election=True)
+        for x, end in [(568, 616), (622, 669), (674, 722), (728, 775), (783, 826)]:
+            with self.subTest(x=x):
+                damaged = frame.copy()
+                damaged.paste("black", (x, 1536, end, 1586))
+                self.assertIsNone(read_number(damaged))
+        # 将「警」「上」分别换成同宽的「发」「言」，保留后面的完整「发言中」。
+        for x, end in [(568, 616), (622, 669)]:
+            with self.subTest(replaced=x):
+                damaged = frame.copy()
+                damaged.paste(frame.crop((x + 106, 1536, end + 106, 1586)), (x, 1536))
+                self.assertIsNone(read_number(damaged))
         self.run.assert_not_called()
 
     def test_digit_count_range_and_strict_output(self):
