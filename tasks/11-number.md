@@ -18,3 +18,8 @@ notes/number.py、notes/test_number.py、docs/11-number.md，reports/11-number.m
 可参考前次临时实验 /tmp/lrs-watch.KU3e/ocr.py 中 read()，不得运行该脚本。
 ## 完成后
 报告写变更、命令、验证、遗留和实际模型。仅提交本任务文件。使用主库 /Users/zhenyuli/workspace/github.com/coriolis110801/狼人杀/.venv/bin/python，工作目录仅限当前 worktree。
+
+## 返工意见 1
+实测另一局有【1号】警上发言中，当前返回空。分支 agent/11-police，同模型同强度。保持普通发言逻辑，额外准确核验警上两字后再校验发言中，不接受任意前缀。补测试和文档，追加报告 reports/11-number.md。此局右括号515，警568-616，上622-669，发674-722，言728-775，中783-826。警和上的特征：
+688c90588860a38a836e9544485888685874489f9f9f9f5c008e8e8e8e1c009440407c38
+00007b1c0000000092200000000092ab9f50000092200000000092200000808080808080
