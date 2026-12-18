@@ -9,7 +9,7 @@ import weakref
 
 from PIL import Image, ImageDraw, ImageFont
 
-from notes.number import NumberDetector, read_number
+from notes.number import NumberDetector, _digits, read_number
 
 
 def _frame(text="8", shift=0, color="white", election=False, elimination=False):
@@ -255,7 +255,8 @@ class NumberTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "未找到 Tesseract"):
             read_number(_frame())
 
-    def test_ocr_errors_break_streak(self):
+    @patch("notes.number.monotonic", side_effect=range(9))
+    def test_ocr_errors_break_streak(self, clock):
         detector = NumberDetector()
         self.run.return_value.stdout = b"8"
         for error in (subprocess.TimeoutExpired([], 2), OSError("private path"),
@@ -267,3 +268,61 @@ class NumberTests(unittest.TestCase):
             self.assertNotIn("private", str(caught.exception))
             self.run.side_effect = None
             self.assertEqual(detector.update(_frame()), (None, None))
+
+    @patch("notes.number.monotonic", side_effect=[i / 4 for i in range(41)])
+    @patch("notes.number._digits", wraps=_digits)
+    def test_stable_speech_rechecks_ocr_without_skipping_labels(self, digits, clock):
+        self.run.return_value.stdout = b"11"
+        detector = NumberDetector()
+        frame = _frame("11", -117, election=True)
+        for i in range(40):
+            self.assertEqual(detector.update(frame), (11 if i else None, None))
+            self.assertEqual(detector.confirmed_kind, "election" if i else None)
+        self.assertEqual(digits.call_count, 40)
+        self.assertEqual(self.run.call_count, 11)
+        # 单帧接口和其他会话不借用本次确认。
+        self.assertEqual(read_number(frame), 11)
+        self.assertEqual(NumberDetector().update(frame), (None, None))
+        self.assertEqual(self.run.call_count, 13)
+
+    @patch("notes.number.monotonic", return_value=1)
+    def test_pixel_change_kind_switch_and_interrupted_streak(self, clock):
+        self.run.return_value.stdout = b"8"
+        frame = _frame()
+        changed = frame.copy()
+        point = (497, 1561)
+        changed.putpixel(point, (0, 0, 0) if min(frame.getpixel(point)) > 190 else (255, 255, 255))
+        detector = NumberDetector()
+        for image, expected, calls in [(frame, None, 1), (frame, 8, 2), (frame, 8, 2),
+                                       (changed, 8, 3), (changed, 8, 4), (changed, 8, 4),
+                                       (_frame(election=True), None, 5),
+                                       (_frame(election=True), 8, 6),
+                                       (_frame(election=True), 8, 6)]:
+            self.assertEqual(detector.update(image), (expected, None))
+            self.assertEqual(self.run.call_count, calls)
+        damaged = _frame(election=True)
+        damaged.paste("black", (836, 1536, 879, 1586))
+        self.assertEqual(detector.update(damaged), (None, None))
+        self.assertIsNone(detector.confirmed_kind)
+        self.assertEqual(detector.update(_frame(election=True)), (None, None))
+        self.assertEqual(detector.update(_frame(election=True)), (8, None))
+        self.assertEqual(self.run.call_count, 8)
+
+    @patch("notes.number.monotonic", side_effect=[0, .25, .5, 1.25, 1.5, 1.75, 2, 2.75, 3, 3.25])
+    def test_recheck_disagreement_and_timeout_require_two_new_readings(self, clock):
+        detector = NumberDetector()
+        self.run.return_value.stdout = b"8"
+        frame = _frame()
+        for expected in (None, 8, 8):
+            self.assertEqual(detector.update(frame), (expected, None))
+        self.run.return_value.stdout = b"3"
+        for expected in (None, 3, 3, 3):
+            self.assertEqual(detector.update(frame), (expected, None))
+        self.run.side_effect = subprocess.TimeoutExpired([], 2)
+        with self.assertRaisesRegex(ValueError, "号码识别超时"):
+            detector.update(frame)
+        self.assertIsNone(detector.confirmed_kind)
+        self.run.side_effect = None
+        self.assertEqual(detector.update(frame), (None, None))
+        self.assertEqual(detector.update(frame), (3, None))
+        self.assertEqual(self.run.call_count, 7)

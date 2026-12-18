@@ -127,7 +127,7 @@ class VisionTests(unittest.TestCase):
         recognize.side_effect = None
         self.assertIsNone(self.tick(token, 4)["seat"])
 
-        def manual_during_read(image):
+        def manual_during_read(image, *, recognize):
             self.action("select", seat=5)
             return 12, "day"
 

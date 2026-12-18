@@ -1,5 +1,6 @@
 """在内存中从竖屏普通、警上或出局发言标签读取座号。"""
 
+from hashlib import sha256
 from io import BytesIO
 from math import isclose
 import os
@@ -121,7 +122,7 @@ def _recognize(exe, digits, count):
     return seat if seat is not None and seat <= 12 else None
 
 
-def _read_label(image: Image.Image) -> tuple[int, str] | None:
+def _read_label(image: Image.Image, *, recognize=None) -> tuple[int, str] | None:
     if not isinstance(image, Image.Image) or image.mode != "RGB" or min(image.size) < 1:
         raise ValueError("请提供有效的 RGB 画面")
     if not isclose(image.width / image.height, 1440 / 2560, rel_tol=0.01):
@@ -139,7 +140,7 @@ def _read_label(image: Image.Image) -> tuple[int, str] | None:
     if candidate is None:
         return None
     digits, count, kind = candidate
-    seat = _recognize(exe, digits, count)
+    seat = _recognize(exe, digits, count) if recognize is None else recognize(exe, digits, count, kind)
     return (seat, kind) if seat is not None else None
 
 
@@ -154,6 +155,7 @@ class NumberDetector:
         _tesseract()
         self._previous = None
         self._last_update = None
+        self._ocr = None
         self.confirmed_kind: str | None = None
 
     def update(self, image: Image.Image) -> tuple[int | None, None]:
@@ -161,10 +163,26 @@ class NumberDetector:
         self.confirmed_kind = None
         now = monotonic()
         previous, self._previous = self._previous, None
+        # 先清空，缺字、空帧和异常均不能把上次确认带到下一帧。
+        cached, self._ocr = self._ocr, None
         if self._last_update is not None and now - self._last_update > 1.5:
-            previous = None
+            previous = cached = None
         self._last_update = now
-        label = self._previous = _read_label(image)
+
+        def recognize(exe, digits, count, kind):
+            key = (kind, count, digits.shape, sha256(digits.tobytes()).digest())
+            same = cached is not None and key == cached[0]
+            if same and cached[1] is not None and now < cached[1]:
+                self._ocr = cached  # 命中时不延长有效期。
+                return previous[0]
+            seat = _recognize(exe, digits, count)
+            if seat is not None:
+                # 新掩码先做两次独立 OCR，确认后每秒重验。
+                confirmed = same and previous == (seat, kind)
+                self._ocr = (key, now + 1.0 if confirmed else None)
+            return seat
+
+        label = self._previous = _read_label(image, recognize=recognize)
         if label is None or label != previous:
             return None, None
         seat, self.confirmed_kind = label

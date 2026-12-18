@@ -13,7 +13,7 @@ class ShortTurnTests(unittest.TestCase):
         self.clock = self.enterContext(patch("notes.number.monotonic"))
         self.ocr = self.enterContext(patch("notes.number._recognize"))
 
-    def replay(self, times_ms, readings, expected):
+    def replay(self, times_ms, readings, expected, *, reused=0):
         detector = NumberDetector()
         self.ocr.reset_mock()
         for ms, digit, seat in zip(times_ms, readings, expected, strict=True):
@@ -24,7 +24,7 @@ class ShortTurnTests(unittest.TestCase):
                     image.paste("black", (730, 1536, 773, 1586))
                 self.ocr.return_value = printed
                 self.assertEqual(detector.update(image), (seat, None))
-        self.assertEqual(self.ocr.call_count, len(readings) - readings.count(None))
+        self.assertEqual(self.ocr.call_count, len(readings) - readings.count(None) - reused)
 
     def test_one_then_two_seconds(self):
         # 首次取样固定在 200 ms，分别按两版实测中位间隔重放同一段发言。
@@ -32,7 +32,9 @@ class ShortTurnTests(unittest.TestCase):
                                    (276, [None, 8, 8, None] + [3] * 7)):
             with self.subTest(interval=interval):
                 times = range(200, 3000, interval)
-                self.replay(times, [8 if t < 1000 else 3 for t in times], expected)
+                # 276ms 间隔下，8 号命中一次，3 号命中五次。
+                self.replay(times, [8 if t < 1000 else 3 for t in times], expected,
+                            reused=6 if interval == 276 else 0)
 
     def test_incomplete_label_breaks_confirmation(self):
         self.replay(range(0, 1500, 250), [8, 8, None, None, 8, 8],
