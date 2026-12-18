@@ -10,3 +10,6 @@
 当前只写 ≤1 页 docs/33-insights.md mini-RFC 和 reports/33-insights.md，审核通过再实现。后续实现范围：notes/{insights,views,urls,test_insights}.py、docs/33-insights.md、reports/33-insights.md。只改所列文件。
 ## 边界与完成
 仅本工作区，必读相关已有代码和说明，禁操作游戏、真实采集、录音、保存画面、写真实笔记、改密钥或 .env、推送、删除分支。禁网络或真实模型调用（Lead单独验收），测试限虚构数据、模拟帧和临时数据库，Python /Users/zhenyuli/workspace/github.com/coriolis110801/狼人杀/.venv/bin/python。不再派发。蓝图不清将缺项标 blocked 上报，勿猜测。报告 reports/33-insights.md 写改动、命令验证、限制、模型 ID。提交允许文件 git add 和 git commit，勿 push。
+
+## Lead 审核意见
+RFC 通过，按此实施。避免同输入循环触发和长局新证据使结果一直看不见；演示也需要页面显式点击。token不落盘，关闭/结束/换局后阻止新调用。
