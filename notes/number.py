@@ -31,7 +31,7 @@ _ELIMINATION_GLYPHS = (
     (106, 46, "288d8080805040ae7171718040b66c60606058697060299795309c526d8e581250206d83"),
     *_SHIFTED_SUFFIX,
 )
-_LABELS = (_GLYPHS, _ELECTION_GLYPHS, _ELIMINATION_GLYPHS)
+_LABELS = (("day", _GLYPHS), ("election", _ELECTION_GLYPHS), ("last_words", _ELIMINATION_GLYPHS))
 
 
 def _matches(mask, edges, i, glyphs):
@@ -71,11 +71,12 @@ def _digits(mask):
             if any(not 8 <= end - x <= 29 or mask[:, x:end].any(1).sum() < 26
                    for x, end in spans):
                 continue
-            if not any(_matches(mask, edges, i, glyphs) for glyphs in _LABELS):
+            kind = next((kind for kind, glyphs in _LABELS if _matches(mask, edges, i, glyphs)), None)
+            if kind is None:
                 continue
             if found is not None:
                 return None
-            found = mask[:, edges[left, 1]:edges[i - 1, 0]], count
+            found = mask[:, edges[left, 1]:edges[i - 1, 0]], count, kind
     return found
 
 
@@ -88,9 +89,11 @@ def _tesseract():
     return exe
 
 
-def _recognize(exe, digits, count):
+def recognize_digits(digits, count, *, exe=None):
+    """读取已分割的黑白数字掩码。True 表示笔画，核对位数后返回正整数。"""
+    exe = exe or _tesseract()
     crop = Image.fromarray((~digits).astype("uint8") * 255)
-    padded = ImageOps.expand(crop.resize((crop.width * 3, 150)), 24, fill=255)
+    padded = ImageOps.expand(crop.resize((round(150 * crop.width / crop.height), 150)), 24, fill=255)
     buf = BytesIO()
     padded.save(buf, "PNG")
     # 单独的 1 有时被行识别忽略，空结果才按单词重读。
@@ -108,14 +111,17 @@ def _recognize(exe, digits, count):
             raise ValueError("号码识别失败，请检查 Tesseract 和英文语言包") from None
         if result:
             if len(result) == count and result.isdigit() and not result.startswith(b"0"):
-                seat = int(result)
-                return seat if seat <= 12 else None
+                return int(result)
             return None
     return None
 
 
-def read_number(image: Image.Image) -> int | None:
-    """只返回完整发言标签中的 1–12 号，无法确认时返回 None。"""
+def _recognize(exe, digits, count):
+    seat = recognize_digits(digits, count, exe=exe)
+    return seat if seat is not None and seat <= 12 else None
+
+
+def _read_label(image: Image.Image) -> tuple[int, str] | None:
     if not isinstance(image, Image.Image) or image.mode != "RGB" or min(image.size) < 1:
         raise ValueError("请提供有效的 RGB 画面")
     if not isclose(image.width / image.height, 1440 / 2560, rel_tol=0.01):
@@ -128,7 +134,17 @@ def read_number(image: Image.Image) -> int | None:
     except (OSError, ValueError):
         raise ValueError("无法读取画面，请重试") from None
     candidate = _digits(np.asarray(strip).min(axis=2) > 190)
-    return _recognize(exe, *candidate) if candidate else None
+    if candidate is None:
+        return None
+    digits, count, kind = candidate
+    seat = _recognize(exe, digits, count)
+    return (seat, kind) if seat is not None else None
+
+
+def read_number(image: Image.Image) -> int | None:
+    """只返回完整发言标签中的 1–12 号，无法确认时返回 None。"""
+    label = _read_label(image)
+    return label[0] if label else None
 
 
 class NumberDetector:
@@ -136,13 +152,18 @@ class NumberDetector:
         _tesseract()
         self._previous = None
         self._last_update = None
+        self.confirmed_kind: str | None = None
 
     def update(self, image: Image.Image) -> tuple[int | None, None]:
-        """连续两帧同号才确认，空帧、异常或间隔超过 1.5 秒立即打断。"""
+        """连续两帧同号且同类才确认，空帧、异常或间隔超过 1.5 秒立即打断。"""
+        self.confirmed_kind = None
         now = monotonic()
         previous, self._previous = self._previous, None
         if self._last_update is not None and now - self._last_update > 1.5:
             previous = None
         self._last_update = now
-        seat = self._previous = read_number(image)
-        return (seat if seat == previous else None), None
+        label = self._previous = _read_label(image)
+        if label is None or label != previous:
+            return None, None
+        seat, self.confirmed_kind = label
+        return seat, None

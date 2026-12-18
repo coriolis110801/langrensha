@@ -1,20 +1,28 @@
-# WP18 阶段识别 mini-RFC
+# 当前阶段与天数识别
 
-只读取调用方提供的内存 RGB 图。模块不取帧、不保存图片、不读写笔记，也不判断阶段先后。
+模块只处理内存中的 RGB 图，不取帧、不写笔记。发言使用原来的快速裁片。天数和横幅需要调用方另传完整竖屏图，不在发言识别循环中运行 Vision。
 
 ## 发言标签
 
-复用现有 50 行裁片和字形匹配，在同一遍识别中保留座号及标签种类。连续两帧座号和种类都一致，且两次开始间隔不超过 1.5 秒，才同时确认座号和 `NumberDetector.confirmed_kind`。普通、警上、出局发言依次对应 `day`、`election`、`last_words`。首帧、切换、空帧和异常立即清空确认值。保留 `read_number(image)`、`update(image) -> (seat, None)` 和深拷贝行为，不增加 OCR 或取帧次数。
+`notes.number.read_number(image)` 仍返回单帧座号或 `None`。调用 `seat, score = detector.update(image)` 后读取 `detector.confirmed_kind`。连续两帧座号、种类相同且开始时间相隔不超过 1.5 秒才同时确认。普通发言为 `day`（警下），警上发言为 `election`，出局发言为 `last_words`（遗言）。换人、换类、空帧、异常或间隔过长立即清空确认值，`score` 恒为 `None`。取帧失败后由调用方重置检测器。
 
-## 全图慢通道
+## 全图与纯函数
 
-`notes.phases.read_phase(image)` 返回 `PhaseReading(day, phase)`，两个字段可独立为 `None`。按 1440×2560 同比裁出两处，分别交给本机 OCR。纯函数解析识别结果，调用方决定何时采样、如何处理跨帧冲突。
+在 macOS 项目根目录执行 `./ocr/build.sh`，需本机 clang 和 macOS SDK。数字补读沿用 [Tesseract 和英文语言包](11-number.md)。`notes.phases.read_phase(image)` 返回 `PhaseReading(day, phase)`。两个字段可独立为 `None`，不沿用前帧。布局按 1440×2560 同比缩放，以下像素范围不含右、下边界。
 
-- 天数只读顶部 x580–855、y0–207 的「第 N 天」或居中金色大号数字。要求正整数、位置和字形大小相符，歧义时留空。
-- 阶段只读 x200–1240、y1510–1615 的当前横幅。用完整文案白名单区分警长投票、放逐投票、夜间和等待。拒绝历史、倒计时、局部命中及冲突。发言种类由快通道双帧确认，慢通道不选座。投票及夜间、等待的准确文案待 Lead 核对。
+- 天数只读顶部 (580, 0) 至 (855, 207)。`parse_day(text)` 只接受完整「第 N 天」，N 为一至两位正整数。孤立数字须符合中间金色大字的位置和大小。Vision 漏字或将细长的 1 读成右括号时，可用中央金色笔画掩码交给 Tesseract 补读。
+- 阶段只读横幅 (200, 1510) 至 (1240, 1615)。`parse_banner(text)` 匹配下表完整文案，允许「中」和末尾「…N秒」，只写「投票中」保留未定类型。历史、裸倒计时、其他文案和冲突行均返回 `None`。
 
-## 本机 OCR 与验证
+| 横幅 | phase |
+| --- | --- |
+| 警长投票、投票选警长 | `sheriff_vote` |
+| 放逐投票、投票放逐 | `exile_vote` |
+| 投票中 | `voting` |
+| 夜间、天黑请闭眼 | `night` |
+| 等待行动 | `waiting` |
 
-`ocr/` 下脚本用 clang 构建 Objective-C 工具。通过标准输入传入 PNG，使用 Vision 的 `VNRecognizeTextRequest` 和 `zh-Hans`、`en-US`，标准输出只写 JSON。WP19 可调用 `notes.local_ocr.recognize_text(image)` 获取 `TextBox(text, left, top, right, bottom, confidence)` 元组。坐标相对输入图，以左上为原点，单位为像素。超时、构建缺失、输出异常给出明确错误，不影响号码识别。
+## 复用本机 OCR
 
-用合成帧、模拟 OCR 和本机合成图验证同号换标签、旧接口、裁区缩放、倒计时和历史拒识、空结果及异常。真实截图由 Lead 核验。
+`notes.local_ocr.recognize_text(image)` 接收 RGB 裁片，返回由 `TextBox(text, left, top, right, bottom, confidence)` 组成的元组。坐标相对输入裁片，以左上为原点，右、下边界不含在框内。无文字时返回空元组，工具缺失、超时或输出无效时抛出 `ValueError`。
+
+`ocr/build/vision-ocr` 接收标准输入的一张 PNG，使用 Vision 的 `VNRecognizeTextRequest`（zh-Hans、en-US），标准输出 JSON 数组，每项字段与 `TextBox` 同名。图片只在内存中处理。版式、字体、遮挡和 OCR 误识均可能导致错读或漏读。

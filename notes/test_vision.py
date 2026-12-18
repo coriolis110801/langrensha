@@ -101,7 +101,7 @@ class VisionTests(unittest.TestCase):
         self.begin.assert_not_called()
 
     @patch("notes.number.shutil.which", return_value="tesseract")
-    @patch("notes.number.read_number", return_value=12)
+    @patch("notes.number._read_label", return_value=(12, "day"))
     def test_number_selection_failure_and_manual_override(self, recognize, which):
         opened = self.post("number")
         self.assertEqual(set(opened), {"ok", "token"})
@@ -129,7 +129,7 @@ class VisionTests(unittest.TestCase):
 
         def manual_during_read(image):
             self.action("select", seat=5)
-            return 12
+            return 12, "day"
 
         recognize.side_effect = manual_during_read
         self.tick(token, 5, 409)
@@ -147,7 +147,7 @@ class VisionTests(unittest.TestCase):
         self.begin.assert_called_once()
 
     @patch("notes.number.shutil.which", return_value="tesseract")
-    @patch("notes.number.read_number", return_value=7)
+    @patch("notes.number._read_label", return_value=(7, "day"))
     def test_number_capture_failure_and_disable_during_capture(self, recognize, which):
         self.addCleanup(self.read.assert_not_called)
         token = self.post("number")["token"]
