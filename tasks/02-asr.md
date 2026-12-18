@@ -10,3 +10,7 @@
 当前仅写不超过一页的 docs/02-asr.md mini-RFC 和 reports/02-asr.md，禁止实现。审核通过后实现范围为 asr/、docs/02-asr.md、requirements-asr.txt，以及 reports/02-asr.md，其他文件不可改。
 ## 完成后
 报告写入 reports/02-asr.md，列改动、验证、遗留问题、命令和模型 ID。模糊处标 blocked。只提交允许文件，任务文件由 Lead 管理。禁止 push、删分支、改密钥/.env、操作真实数据库、启用真实录音或改系统设置。无需再派发。中文，简洁。
+
+## Lead 审核
+mini-RFC 通过。现在执行实现和自测，按上述实现范围修改，更新报告并提交。不要重复前期调研，精简实现，集中批量写文件和验证，不等其他人。
+已安装 sherpa-onnx==1.12.39 numpy==2.4.6，模型内 model.int8.onnx、tokens.txt、test_wavs/0.wav 和 1.wav。直接用 /Users/zhenyuli/workspace/github.com/coriolis110801/狼人杀/.venv/bin/python 。flush 时补尾静音让解码完整，时间戳不计补零，换新 stream。20s 强制切段也需要保尾。尽量精简，直接写实现和测试后提交。
