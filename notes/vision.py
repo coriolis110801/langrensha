@@ -11,6 +11,7 @@ from io import BytesIO
 from PIL import Image
 
 from notes import capture, db, frames
+from notes.number import NumberDetector
 from notes.speaker import Detector
 
 _PREVIEW_SECONDS = 300
@@ -40,8 +41,8 @@ class _Session:
     image: Image.Image | None = None
     expires: float = 0
     timer: threading.Timer | None = None
-    template: Detector | None = None
-    detector: Detector | None = None
+    template: Detector | NumberDetector | None = None
+    detector: Detector | NumberDetector | None = None
     seq: int = 0
 
 
@@ -107,11 +108,11 @@ class Vision:
         if not isinstance(payload, dict):
             raise db.ApiError("请求体须为 JSON 对象")
         op, gid = payload.get("op"), payload.get("game_id")
-        if op not in ("preview", "calibrate", "tick", "reuse", "disable"):
+        if op not in ("number", "preview", "calibrate", "tick", "reuse", "disable"):
             raise db.ApiError("未知操作")
         if type(gid) is not int or gid <= 0:
             raise db.ApiError("game_id 无效")
-        if op != "preview" and not isinstance(payload.get("token"), str):
+        if op not in ("number", "preview") and not isinstance(payload.get("token"), str):
             raise db.ApiError("缺少识别凭证")
 
         if op == "disable":
@@ -132,6 +133,12 @@ class Vision:
             with db.lock:
                 game = _latest(db.connect(), gid)
                 snapshot = _snapshot(game)
+            if op == "number":
+                try:
+                    template = NumberDetector()
+                except ValueError as exc:
+                    raise db.ApiError(str(exc), 503) from None
+                return self._activate(gid, snapshot, template)
             if op == "preview":
                 self._clear()
                 state = self._current = _Session(gid, snapshot)

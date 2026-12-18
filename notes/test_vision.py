@@ -89,6 +89,57 @@ class VisionTests(unittest.TestCase):
         self.read.assert_not_called()
         self.begin.assert_not_called()
 
+    @patch("notes.number.shutil.which", return_value=None)
+    def test_number_missing_dependency(self, which):
+        self.post("number", 400, game_id=True)
+        self.post("number", 409, game_id=self.gid + 1)
+        which.assert_not_called()
+        self.assertIn("未找到 Tesseract", self.post("number", 503)["error"])
+        self.read.assert_not_called()
+        self.begin.assert_not_called()
+
+    @patch("notes.number.shutil.which", return_value="tesseract")
+    @patch("notes.number.read_number", return_value=12)
+    def test_number_selection_failure_and_manual_override(self, recognize, which):
+        opened = self.post("number")
+        self.assertEqual(set(opened), {"ok", "token"})
+        token = opened["token"]
+        self.read.assert_not_called()
+        for seq, expected in [(1, None), (2, 12)]:
+            tick = self.tick(token, seq)
+            self.assertIsNone(tick["score"])
+            self.assertEqual(tick["seat"], expected)
+            self.assertEqual(self.game()["selected_seat"], expected)
+        self.begin.assert_not_called()
+        self.action("start", status=400)
+        self.action("start", consent=True)
+        recognize.side_effect = ValueError("号码识别超时，请重试")
+        failed = self.tick(token, 3)
+        self.assertIn("号码识别超时", failed["warning"])
+        self.assertIsNone(self.game()["selected_seat"])
+        self.assertFalse(capture._allow(capture.current(), "game"))
+        recognize.side_effect = None
+        self.assertIsNone(self.tick(token, 4)["seat"])
+
+        def manual_during_read(image):
+            self.action("select", seat=5)
+            return 12
+
+        recognize.side_effect = manual_during_read
+        self.tick(token, 5, 409)
+        self.assertEqual(self.game()["selected_seat"], 5)
+        self.tick(token, 6, 409)
+        recognize.side_effect = None
+        new = self.post("reuse", token=token)["token"]
+        self.tick(token, 1, 409)
+        self.assertIsNone(self.tick(new, 1)["seat"])
+        self.assertEqual(self.tick(new, 2)["seat"], 12)
+        self.action("pause")
+        self.tick(new, 3, 409)
+        self.post("disable", token=new)
+        self.post("reuse", 409, token=new)
+        self.begin.assert_called_once()
+
     def test_single_preview_expiry_retry_and_disposal(self):
         self.read.side_effect = frames.FrameError("请检查前台")
         self.assertEqual(self.post("preview", 503)["error"], "请检查前台")
