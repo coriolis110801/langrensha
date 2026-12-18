@@ -253,6 +253,19 @@
       .vision-actions button { flex-basis: 100%; min-width: 0; }
       .strip button { padding: .3rem; }
     }
+    #analysis-situation { border-top: 3px solid var(--green-2); }
+    #analysis-situation header { align-items: baseline; }
+    #analysis-situation h2 { margin: 0; font-size: 15px; }
+    #analysis-live { max-height: min(42vh, 26rem); overflow-y: auto; }
+    #analysis-live details { padding: .2rem 0; font-size: 13px; }
+    #analysis-live summary { color: var(--ink); }
+    #analysis-live summary::marker, #analysis-live strong { color: var(--green-2); }
+    #analysis-live details p { white-space: pre-wrap; margin: .25rem 1rem; }
+    #analysis-live .question { color: var(--danger); }
+    #analysis-live .group { display: flex; flex-wrap: wrap; gap: 0 1.1rem; }
+    #analysis-live .positions { display: grid; gap: 0 .9rem;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); }
+    #analysis-live .positions details { border-top: 1px solid var(--line); }
     #analysis summary { color: var(--green); cursor: pointer; }
     #analysis details p { white-space: pre-wrap; }
     #analysis .strip button { max-width: 100%; }
@@ -376,6 +389,14 @@
           <p class="interim" id="game-interim"></p>
         </article>
       </div>
+      <section id="analysis-situation" class="card" aria-labelledby="analysis-heading" hidden>
+        <header>
+          <h2 id="analysis-heading">实时战况</h2>
+          <span class="hint" id="analysis-stamp"></span>
+        </header>
+        <p class="hint" id="analysis-progress"></p>
+        <div id="analysis-live"></div>
+      </section>
       <nav class="strip" aria-label="对局记录">
         <button class="seat" data-view="timeline">时间线</button>
         <button class="seat" data-view="votes">票型<span id="count"></span></button>
@@ -1235,6 +1256,9 @@
         ai("quick").hidden = !!analyst;
         ai("quick-stop").hidden = !analyst;
         ai("quick-status").textContent = ai("status").textContent;
+        ai("situation").hidden = !analyst;
+        ai("heading").textContent = analyst && !analyst.gid ? "实时战况 · 虚构演示" : "实时战况";
+        ai("progress").textContent = !analyst || analyst.ready ? "" : ai("status").textContent;
         ai("demo").disabled = app.busy;
         ai("mode").textContent = analyst ? analyst.gid ? "第 " + analyst.gid + " 局" : "虚构演示" : "";
         ai("mark").textContent = analyst ? analyst.failed ? " · 失败" : analyst.ready ? " · 已更新" : " · 已开启" : "";
@@ -1242,11 +1266,62 @@
         ai("retry").disabled = !!analyst?.busy;
       }
 
+      function renderSituation({situation, updated_ms, stale, truncated, references}) {
+        const root = ai("live");
+        root.replaceChildren();
+        ai("stamp").textContent = updated_ms ? (stale ? "上版 " : "更新于 ") + fmtWhen(updated_ms) : "";
+        if (!updated_ms) return;
+        if (stale) root.append(el("p", "note", "有新证据，当前仍显示上版战况。"));
+        if (truncated) root.append(el("p", "note", "仅涵盖部分证据。"));
+        if (!situation || !Object.values(situation).some(rows => rows.length)) {
+          root.append(el("p", "hint", "暂无可核对的战况，已有票型和推测可在 AI 分析查看。"));
+          return;
+        }
+
+        function line(parent, row, label, text, extra) {
+          const details = el("details");
+          const head = el("summary");
+          head.append(el("strong", "", label + "　"), el("span", "", text));
+          if (extra) head.append(el("span", "question", "　" + extra));
+          details.append(head);
+          for (const ref of row.refs) {
+            const item = references[ref];
+            if (!item) continue;
+            const tag = {vote:"实票", speech:"转写", claim:"自述"}[item.source];
+            details.append(el("p", "hint", tag + " · " + ref + "　" + item.text));
+          }
+          parent.append(details);
+        }
+        for (const row of situation.story) line(root, row, row.kind, row.detail);
+        if (situation.links.length || situation.gaps.length) {
+          const group = el("div", "group");
+          for (const row of situation.links) line(group, row, row.kind, row.detail);
+          for (const row of situation.gaps) line(group, row, "言票差异", row.detail);
+          root.append(group);
+        }
+        if (situation.positions.length) {
+          const list = el("div", "positions");
+          for (const row of situation.positions) {
+            const parts = [row.view, row.role && "自称" + row.role, row.check && "报验 " + row.check];
+            for (const [key, label] of [["side","站边"],["trust","认好"],["doubt","怀疑"]]) {
+              if (row[key]?.length) parts.push(label + row[key].join("、") + "号");
+            }
+            if (row.change) parts.push("变化 " + row.change);
+            line(list, row, seatName(row.seat), parts.filter(Boolean).join(" · "),
+              row.question && "追问 " + row.question);
+          }
+          root.append(list);
+        }
+        root.append(el("p", "hint", "点开各行核对证据。发言和身份为自述，关系与言票差异为推测，转写可能有误。"));
+      }
+
       function renderAnalysis(state, data) {
         const { patterns, references, players, conflicts, relations, stale, updated_ms, truncated } = data;
-        const key = JSON.stringify([patterns, references, players, conflicts, relations, stale, updated_ms, truncated]);
+        const key = JSON.stringify([patterns, references, players, conflicts, relations, data.situation,
+                                    stale, updated_ms, truncated]);
         if (state.key === key) return;
         state.key = key;
+        renderSituation(data);
         const root = ai("results");
         root.replaceChildren();
         function cite(card, item) {
@@ -1321,6 +1396,8 @@
         clearTimeout(state?.timer);
         releaseAnalysis(state);
         ai("results").replaceChildren();
+        ai("live").replaceChildren();
+        ai("stamp").textContent = "";
         ai("status").textContent = message;
         paintAnalysis();
       }

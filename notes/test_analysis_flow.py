@@ -22,6 +22,8 @@ def _reply(summary="口述与票型不符", ref="S2", *, corrected=False):
     player = dict(seat=7, score=75, summary=summary, reason="核对投向", counter="可能记错",
                   refs=[ref, "V1E1-7"])
     report = dict(players=[dict(player, seat=5, refs=["S999"]), player],
+                  positions=[dict(seat=7, view=summary, refs=[ref])],
+                  story=[dict(kind="推测", detail=summary, refs=[ref])],
                   conflicts=[] if corrected else [
                       dict(seats=[7], detail=summary, refs=["S2", "V1E1-7", "C1"])],
                   relations=[] if corrected else [
@@ -107,6 +109,7 @@ class AnalysisFlowTests(unittest.TestCase):
         body = self.poll()
         self.assertEqual(body["status"], "ready")
         self.assertEqual([p["seat"] for p in body["players"]], [7])
+        self.assertEqual(body["situation"]["positions"][0]["seat"], 7)
         for key in ("patterns", "players", "conflicts", "relations"):
             self.assertTrue(body[key])
             for item in body[key]:
@@ -129,6 +132,7 @@ class AnalysisFlowTests(unittest.TestCase):
         self.assertEqual(waiting["status"], "waiting")
         self.assertFalse(waiting["patterns"] or waiting["players"] or waiting["conflicts"])
         self.assertNotIn("C1", waiting["references"])
+        self.assertFalse(waiting.get("situation"))
         self.assertIn("7号 → 3号", waiting["references"]["V1E1-7"]["text"])
         self.gateway.return_value = _reply("投向已核对", corrected=True)
         self.now += 15
@@ -136,7 +140,9 @@ class AnalysisFlowTests(unittest.TestCase):
         self.wait()
         self.assertEqual(self.poll()["players"][0]["summary"], "投向已核对")
         self.add_speech(2, "我补充第二天的发言。")
-        self.assertTrue(self.poll()["stale"])
+        previous = self.poll()
+        self.assertTrue(previous["stale"])
+        self.assertEqual(previous["situation"]["story"][0]["detail"], "投向已核对")
         self.gateway.return_value = _reply("已补第二天", ref="S4", corrected=True)
         self.now += 15
         self.poll()
@@ -145,6 +151,7 @@ class AnalysisFlowTests(unittest.TestCase):
         self.assertEqual(updated["status"], "ready")
         self.assertFalse(updated["stale"])
         self.assertIn("S4", updated["players"][0]["refs"])
+        self.assertEqual(updated["situation"]["story"][0]["refs"], ["S4"])
         self.assertIn("我补充第二天", updated["references"]["S4"]["text"])
         self.assertEqual(self.gateway.call_count, 3)
 

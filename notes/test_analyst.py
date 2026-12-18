@@ -88,9 +88,29 @@ class AnalystTests(unittest.TestCase):
           assert.equal(calls.filter(c => c.op==="enable").length,1);
           assert.equal(ai("quick-stop").hidden,false);
           assert.deepEqual(calls.at(-1), {op:"enable", game_id:2, consent:true});
+          const situation = {
+            story:[{kind:"自述",detail:"自称女巫",refs:["S1"]}],
+            positions:[{seat:7,view:"准备投3号",side:[6],trust:[1],doubt:[3],
+              role:"女巫",change:"首轮保3后改口",question:"为何改口",refs:["S1"]}],
+            links:[{kind:"单向质疑",detail:"7号 → 3号",refs:["S1"]}],
+            gaps:[{detail:"投向不同",refs:["S1","V1"]}]
+          };
+          const snapshot = {...real,situation,updated_ms:42,
+            references:{S1:{source:"speech",text:"原始转写"}, V1:{source:"vote",text:"7投4"}}};
+          answer = {...snapshot, status:"ready"};
+          await tick();
+          assert.equal(ai("situation").hidden,false);
+          const live = JSON.stringify(ai("live"));
+          for (const value of ["自称女巫","站边6号","认好1号","怀疑3号","为何改口","单向质疑","言票差异","原始转写","7投4"])
+            assert.ok(live.includes(value),value);
+          answer = {...snapshot, status:"running", stale:true};
+          await tick();
+          assert.match(ai("stamp").textContent,/上版 42/);
+          assert.match(JSON.stringify(ai("live")),/原始转写/);
           answer = {...real, status:"error", stale:true};
           await tick();
           assert.match(JSON.stringify(ai("results")), /有新证据/);
+          assert.equal(ai("live").childElementCount,0);
           let finish;
           answer = new Promise(resolve => finish=resolve);
           ai("retry").onclick();
@@ -100,6 +120,8 @@ class AnalystTests(unittest.TestCase):
           finish({...real, status:"ready", updated_ms:99});
           await settle();
           assert.equal(ai("results").childElementCount,0);
+          assert.equal(ai("situation").hidden,true);
+          assert.equal(ai("live").childElementCount,0);
           assert.equal(ai("quick-stop").hidden,true);
           assert.equal(timers.size,0);
           assert.deepEqual(calls.at(-1), {op:"disable", game_id:2, token:"second"});
