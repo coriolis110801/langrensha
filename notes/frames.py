@@ -14,8 +14,8 @@ _TOOL = f"{_MUMU}/mumutool"
 _ADB = f"{_MUMU}/MuMuEmulator.app/Contents/MacOS/tools/adb"
 _PNG_END = b"\x00\x00\x00\x00IEND\xae\x42\x60\x82"
 _NUMBER_HEADER = struct.pack("<4I", 1440, 2560, 1, 1)
-# 先保留头部，再跳过 1536 行，每行 1440 × 4 字节。tail 的偏移从 1 开始。
-_NUMBER_COMMAND = "screencap | { head -c 16; tail -c +8847361 | head -c 288000; }"
+# toybox 的 head -c 16 会读走 4096 字节。用 dd 精确取头，再跳过 1536 行像素。
+_NUMBER_COMMAND = "screencap | { dd bs=16 count=1 2>/dev/null; tail -c +8847361 | head -c 288000; }"
 _GAME_WINDOW = re.compile(rb"mCurrentFocus=Window\{[0-9a-fA-F]+ u[0-9]+ com\.netease\.lrs/[\w.$]+\}")
 
 

@@ -71,7 +71,8 @@ class FrameTests(unittest.TestCase):
         self.assertEqual(frame.getpixel((1439, 1585)), (49, 17, 251))
         self.assertEqual(self.run.call_count, 5)
         self.assertEqual(self.run.call_args_list[3].args[0][1:], (
-            "-s", _SERIAL, "exec-out", "screencap | { head -c 16; tail -c +8847361 | head -c 288000; }",
+            "-s", _SERIAL, "exec-out",
+            "screencap | { dd bs=16 count=1 2>/dev/null; tail -c +8847361 | head -c 288000; }",
         ))
 
     def test_number_fallback_rechecks_device_and_window(self):
@@ -83,7 +84,8 @@ class FrameTests(unittest.TestCase):
             "size": struct.pack("<4I", 1080, 1920, 1, 1) + pixels,
             "format": struct.pack("<4I", 1440, 2560, 2, 1) + pixels,
             "color": struct.pack("<4I", 1440, 2560, 1, 0) + pixels,
-            "tool": subprocess.CalledProcessError(1, "head"),
+            "missing_header": pixels,
+            "tool": subprocess.CalledProcessError(1, "dd"),
         }
         for name, data in cases.items():
             with self.subTest(case=name):
@@ -102,7 +104,7 @@ class FrameTests(unittest.TestCase):
                              (4, _FOCUS.replace(b"f4eb939", b"abc")), (9, b"")):
             with self.subTest(index=index), self.assertRaises(FrameError):
                 self.outputs = [*full, *full]
-                self.outputs[3] = subprocess.CalledProcessError(1, "head")
+                self.outputs[3] = subprocess.CalledProcessError(1, "dd")
                 self.outputs[index] = value
                 self.capture(capture_number_frame)
             self.assertEqual(self.run.call_count, index + 1)
