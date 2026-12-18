@@ -3,6 +3,7 @@
 import json
 import os
 import re
+import struct
 import subprocess
 from io import BytesIO
 
@@ -12,6 +13,9 @@ _MUMU = "/Applications/MuMuPlayer.app/Contents/MacOS"
 _TOOL = f"{_MUMU}/mumutool"
 _ADB = f"{_MUMU}/MuMuEmulator.app/Contents/MacOS/tools/adb"
 _PNG_END = b"\x00\x00\x00\x00IEND\xae\x42\x60\x82"
+_NUMBER_HEADER = struct.pack("<4I", 1440, 2560, 1, 1)
+# 先保留头部，再跳过 1536 行，每行 1440 × 4 字节。tail 的偏移从 1 开始。
+_NUMBER_COMMAND = "screencap | { head -c 16; tail -c +8847361 | head -c 288000; }"
 _GAME_WINDOW = re.compile(rb"mCurrentFocus=Window\{[0-9a-fA-F]+ u[0-9]+ com\.netease\.lrs/[\w.$]+\}")
 
 
@@ -60,18 +64,41 @@ def _focus(serial: str) -> bytes:
     return lines[0]
 
 
-def capture_frame() -> Image.Image:
-    """返回独立的竖屏 RGB 图像，无法确认画面归属时抛出 FrameError。"""
+def _screencap(*, numbers_only: bool) -> bytes:
     serial = _device()
     reply = _run(_ADB, "connect", serial).strip()
     if reply not in (f"connected to {serial}".encode(), f"already connected to {serial}".encode()):
         raise FrameError("无法连接 MuMu，请检查 ADB 连接")
 
     before = _focus(serial)
-    data = _run(_ADB, "-s", serial, "exec-out", "screencap", "-p")
+    if numbers_only:
+        try:
+            data = _run(_ADB, "-s", serial, "exec-out", _NUMBER_COMMAND)
+        except FrameError:
+            # 仅窄区域命令允许回退，仍须通过取帧后的焦点检查。
+            data = b""
+    else:
+        data = _run(_ADB, "-s", serial, "exec-out", "screencap", "-p")
     if _focus(serial) != before:
         raise FrameError("狼人杀前台窗口已变化，请重试")
+    return data
 
+
+def capture_number_frame() -> Image.Image:
+    """仅供号码识别，尽量只取发言标签所在的 50 行，保留原图坐标。"""
+    data = _screencap(numbers_only=True)
+    if len(data) != 16 + 1440 * 50 * 4 or not data.startswith(_NUMBER_HEADER):
+        return capture_frame()
+
+    frame = Image.new("RGB", (1440, 2560))
+    with Image.frombytes("RGBA", (1440, 50), data[16:]) as strip:
+        frame.paste(strip, (0, 1536))
+    return frame
+
+
+def capture_frame() -> Image.Image:
+    """返回独立的竖屏 RGB 图像，无法确认画面归属时抛出 FrameError。"""
+    data = _screencap(numbers_only=False)
     # Pillow 的 verify() 遇到 IEND 就停止，单独检查末尾的 CRC。
     if not data.endswith(_PNG_END):
         raise FrameError("MuMu 画面不完整，请重试")
