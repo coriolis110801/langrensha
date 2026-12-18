@@ -10,3 +10,7 @@
 当前仅写不超过一页的 docs/01-capture.md mini-RFC 和 reports/01-capture.md，禁止实现。审核通过后实现范围为 capture/、docs/01-capture.md，以及 reports/01-capture.md，其他文件不可改。
 ## 完成后
 报告写入 reports/01-capture.md，列改动、验证、遗留问题、命令和模型 ID。模糊处标 blocked。只提交允许文件，任务文件由 Lead 管理。禁止 push、删分支、改密钥/.env、操作真实数据库、启用真实录音或改系统设置。无需再派发。中文，简洁。
+
+## Lead 审核
+mini-RFC 通过。现在执行实现和自测，按上述实现范围修改，更新报告并提交。不要重复前期调研，精简实现，集中批量写文件和验证，不等其他人。
+只需匹配 MuMuEmulator 自身（pbid 或 NSRunningApplication 精确匹配，ppid 是进程ID）。固定 capture/build.sh → capture/build/Capture.app/Contents/MacOS/Capture probe|selftest|run；回调做有界缓冲，避免阻塞。请直接实现，不做额外研究。
