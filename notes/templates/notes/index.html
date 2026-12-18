@@ -259,6 +259,14 @@
       .vision-actions button { flex-basis: 100%; min-width: 0; }
       .strip button { padding: .3rem; }
     }
+    #analysis summary { color: var(--green); cursor: pointer; }
+    #analysis details p { white-space: pre-wrap; }
+    #analysis .check { font-size: 13px; }
+    #analysis .check input { flex: none; }
+    #analysis .strip button { max-width: 100%; }
+    #analysis h2 { font-size: 14px; margin-top: 1rem; }
+    #analysis .score { color: var(--green); font-weight: 650; }
+    #analysis .start { background: var(--green); color: white; }
   </style>
 </head>
 <body data-csrf="{{ csrf_token }}">
@@ -374,7 +382,37 @@
         <button class="seat" data-view="votes">票型<span id="count"></span></button>
         <button class="seat" data-view="players">玩家</button>
         <button class="seat" id="board-tab">板子笔记</button>
+        <button class="seat" id="analysis-tab">AI 分析<span id="analysis-mark"></span></button>
       </nav>
+      <section id="analysis" hidden>
+        <p class="hint">MiniMax M4 · 按调用消耗真实额度。分析只作推测，嫌疑分用于相对排序，不代表概率。</p>
+        <div id="analysis-start">
+          <article class="card">
+            <strong id="analysis-game"></strong>
+            <div id="analysis-real" hidden>
+              <label class="check">
+                <input type="checkbox" id="analysis-consent" autocomplete="off">
+                <span>我确认有权将本局已结束的转写（含我自己的发言）、票型、板子和玩家说法经 Mac mini 发给 MiniMax。文字已做遮盖处理，仍可能残留个人信息。</span>
+              </label>
+              <p class="hint">证据变化后自动更新，每次调用均可能产生费用。分析和录音分别开关。</p>
+              <div class="strip"><button id="analysis-enable" class="seat start" disabled>开启本局分析</button></div>
+            </div>
+          </article>
+          <article class="card">
+            <strong>虚构演示</strong>
+            <p class="hint">只发内置虚构数据，不读取笔记。调用一次 MiniMax M4，消耗真实额度。</p>
+            <div class="strip"><button id="analysis-demo" class="seat">测试 AI 分析</button></div>
+          </article>
+        </div>
+        <div id="analysis-controls" class="strip" hidden>
+          <strong id="analysis-mode"></strong>
+          <button class="seat" id="analysis-retry" hidden>重试分析</button>
+          <button class="seat" id="analysis-stop">关闭分析</button>
+        </div>
+        <p id="analysis-status" role="status"></p>
+        <p class="hint" id="analysis-help" hidden>隐藏页面或切局会关闭分析，已发送的内容无法撤回。切换笔记标签可继续等待。</p>
+        <div id="analysis-results"></div>
+      </section>
       <div id="player-seats" class="strip" aria-label="查看玩家" hidden></div>
       <div id="vote-tools" hidden>
         <button class="linkish" id="add-vote">＋ 手动补票</button>
@@ -698,7 +736,7 @@
       window.addEventListener("pagehide", () => closeVision());
 
       function act(op, fields) {
-        if (op === "new_game" || op === "stop") closeVision();
+        if (op === "new_game" || op === "stop") { stopAnalysis(); closeVision(); }
         if (["select", "pause", "next_day", "next_round", "set_context"].includes(op)) suspendVision();
         epoch += 1;
         var payload = { request_id: rid(), op: op };
@@ -737,6 +775,8 @@
             const previous = game();
             app.data = data;
             var gid = data.game ? data.game.id : null;
+            if ((previous?.id ?? null) !== gid || (previous?.status !== "stopped" && data.game?.status === "stopped") ||
+                (analyst?.gid && !canRecognize())) stopAnalysis();
             if (session && (!canRecognize() || session.id !== gid)) closeVision();
             if (session && previous?.status === "live" && data.game.status === "paused") suspendVision();
             if (previous?.id !== gid) {
@@ -829,6 +869,7 @@
       function paintControls() {
         var row = game();
         paintVision();
+        paintAnalysis();
         setDisabled("board-select", app.busy || !row || (app.viewId != null && row.id !== app.viewId));
         setDisabled("claim-save", app.busy);
         setDisabled("confirm-correction", app.busy);
@@ -1143,10 +1184,177 @@
         }
       }
 
+      const ai = name => byId("analysis-" + name);
+      let analyst = null, consentId = null;
+
+      function paintAnalysis() {
+        const gid = canRecognize() ? game().id : null;
+        if (consentId !== gid) ai("consent").checked = false;
+        consentId = gid;
+        ai("start").hidden = !!analyst;
+        ai("controls").hidden = ai("help").hidden = !analyst;
+        ai("real").hidden = !gid;
+        ai("game").textContent = gid ? "第 " + gid + " 局 · 自动分析" : "开启本局分析需先进入最新且未结束的对局。";
+        ai("enable").disabled = !gid || !ai("consent").checked || app.busy;
+        ai("demo").disabled = app.busy;
+        ai("mode").textContent = analyst ? analyst.gid ? "第 " + analyst.gid + " 局" : "虚构演示" : "";
+        ai("mark").textContent = analyst ? analyst.failed ? " · 失败" : analyst.ready ? " · 已更新" : " · 已开启" : "";
+        ai("retry").hidden = !analyst?.failed;
+        ai("retry").disabled = !!analyst?.busy;
+      }
+
+      function renderAnalysis(state, data) {
+        const { patterns, references, players, conflicts, relations, stale, updated_ms, truncated } = data;
+        const key = JSON.stringify([patterns, references, players, conflicts, relations, stale, updated_ms, truncated]);
+        if (state.key === key) return;
+        state.key = key;
+        const root = ai("results");
+        root.replaceChildren();
+        function cite(card, item) {
+          const details = el("details", "hint");
+          details.append(el("summary", "", "核对原文 · " + item.refs.join("、")));
+          for (const ref of item.refs) {
+            if (references[ref]) details.append(el("p", "", ref + "　" + references[ref].text));
+          }
+          root.append(card);
+          if (details.childElementCount > 1) card.append(details);
+        }
+        function facts(label, rows) {
+          if (!rows.length) return;
+          root.append(el("h2", "", label));
+          for (const row of rows) {
+            const card = el("article", "card");
+            card.append(el("strong", "", row.seats.join("、") + " 号"), el("div", "", row.detail));
+            cite(card, row);
+          }
+        }
+        if (truncated) root.append(el("p", "note", "证据过长，仅分析了部分内容。"));
+        facts("本地票型 · 当前证据", patterns);
+        if (stale) root.append(el("p", "banner", "有新证据，以下推测仍基于上一次分析。"));
+        if (updated_ms) root.append(el("p", "hint", "模型更新于 " + fmtWhen(updated_ms)));
+        facts("发言与事实矛盾", conflicts);
+        facts("投票关系", relations);
+        if (players.length) root.append(el("h2", "", "玩家摘要 · 按嫌疑分排序"));
+        let rank = 0;
+        for (const player of players) {
+          const card = el("article", "card");
+          const header = el("header");
+          header.append(el("strong", "", seatName(player.seat)));
+          if (player.score != null) header.append(el("span", "score", "第 " + (++rank) + " 名 · " + player.score + " 分"));
+          card.append(header, el("p", "final", player.summary));
+          if (player.reason) card.append(el("div", "", "依据　" + player.reason));
+          if (player.counter) card.append(el("div", "hand", "反证　" + player.counter));
+          cite(card, player);
+        }
+        if (updated_ms && !(players.length || conflicts.length || relations.length))
+          root.append(el("p", "empty", "暂无有证据支持的推测。"));
+      }
+
+      async function askAnalysis(state, op) {
+        const payload = { op };
+        if (state.gid) payload.game_id = state.gid;
+        if (op === "enable") payload.consent = true;
+        if (state.token) payload.token = state.token;
+        const response = await fetch("/notes/analysis/", {
+          method: "POST", cache: "no-store", keepalive: op === "disable",
+          headers: { "Content-Type": "application/json", "X-CSRFToken": csrfToken() },
+          body: JSON.stringify(payload)
+        });
+        const data = await response.json().catch(() => null);
+        if (!response.ok || !data?.ok) {
+          const error = new Error(data?.error || "分析请求失败，请重新开启。");
+          error.status = response.status;
+          throw error;
+        }
+        return data;
+      }
+
+      function releaseAnalysis(state) {
+        if (state?.token) {
+          askAnalysis(state, "disable").catch(() => {});
+          state.token = null;
+        }
+      }
+
+      function stopAnalysis(message = "") {
+        const state = analyst;
+        analyst = null;
+        clearTimeout(state?.timer);
+        releaseAnalysis(state);
+        ai("consent").checked = false;
+        ai("results").replaceChildren();
+        ai("status").textContent = message;
+        paintAnalysis();
+      }
+
+      async function updateAnalysis(state, op) {
+        if (analyst !== state || state.busy || document.hidden) return;
+        clearTimeout(state.timer);
+        state.busy = true;
+        paintAnalysis();
+        try {
+          const data = await askAnalysis(state, op);
+          if (data.token) state.token = data.token;
+          if (analyst !== state) {
+            releaseAnalysis(state);
+            return;
+          }
+          if (data.game_id !== state.gid || data.demo !== (state.gid == null) || !state.token)
+            return stopAnalysis("分析会话已失效，请重新开启。");
+          if (data.token) {
+            state.timer = setTimeout(() => updateAnalysis(state, "poll"), 0);
+            return;
+          }
+          state.disconnected = false;
+          state.failed = data.status === "error";
+          state.ready = data.status === "ready";
+          ai("status").textContent = {
+            empty: "等待已结束的发言、票型或说法。",
+            waiting: "等待分析，稍后自动更新。",
+            running: "后台分析中，可能要一两分钟",
+            ready: state.gid ? "已更新，等待新证据。" : "虚构演示完成。",
+            error: data.error || "分析失败，请重试。"
+          }[data.status] || "准备分析…";
+          renderAnalysis(state, data);
+          if (!state.gid && state.ready) releaseAnalysis(state);
+          else if (state.gid || !state.failed)
+            state.timer = setTimeout(() => updateAnalysis(state, "poll"), 2000);
+        } catch (error) {
+          if (analyst !== state) return;
+          if (!state.token || error.status === 409 || error.status === 403)
+            return stopAnalysis(error.status ? error.message : "无法连接分析服务，请重新开启。");
+          state.disconnected = true;
+          state.failed = true;
+          state.ready = false;
+          ai("status").textContent = "连接中断，显示内容可能已过期。请手动重试。";
+        } finally {
+          state.busy = false;
+          if (analyst === state) paintAnalysis();
+        }
+      }
+
+      function beginAnalysis(demo) {
+        if (analyst || app.busy || document.hidden) return;
+        if (!demo && (!canRecognize() || consentId !== game().id || !ai("consent").checked)) return;
+        analyst = { gid: demo ? null : game().id };
+        ai("consent").checked = false;
+        ai("status").textContent = "正在开启分析…";
+        updateAnalysis(analyst, demo ? "demo" : "enable");
+      }
+
+      ai("consent").onchange = paintAnalysis;
+      ai("enable").onclick = () => beginAnalysis(false);
+      ai("demo").onclick = () => beginAnalysis(true);
+      ai("retry").onclick = () => {
+        if (analyst?.failed) updateAnalysis(analyst, analyst.disconnected ? "poll" : "refresh");
+      };
+      ai("stop").onclick = () => stopAnalysis();
+      window.addEventListener("pagehide", () => stopAnalysis());
+
       let view = "timeline", playerSeat = 1;
-      const tabs = document.querySelectorAll("[data-view], #board-tab");
+      const tabs = document.querySelectorAll("[data-view], #board-tab, #analysis-tab");
       tabs.forEach(tab => tab.onclick = () => {
-        view = tab.dataset.view || "board";
+        view = tab.dataset.view || tab.id.split("-")[0];
         renderTimeline();
       });
       buildSeats("player-seats", seat => {
@@ -1216,13 +1424,16 @@
 
       function renderTimeline() {
         const root = byId("timeline"), row = game(), data = app.data;
-        tabs.forEach(tab => tab.setAttribute("aria-pressed", String(view === (tab.dataset.view || "board"))));
+        tabs.forEach(tab => tab.setAttribute("aria-pressed", String(view === (tab.dataset.view || tab.id.split("-")[0]))));
         byId("count").textContent = data?.pending_ballots?.length ? " · 待核对 " + data.pending_ballots.length : "";
         byId("vote-tools").hidden = !row || view !== "votes";
         byId("player-seats").hidden = !row || view !== "players";
         for (const button of byId("player-seats").children) {
           button.setAttribute("aria-pressed", String(Number(button.dataset.seat) === playerSeat));
         }
+        byId("analysis").hidden = view !== "analysis";
+        root.hidden = view === "analysis";
+        if (root.hidden) return;
         const player = data?.players?.find(p => p.seat === playerSeat);
         let shown = [];
         if (row && view === "timeline") {
@@ -1581,6 +1792,7 @@
           return;
         }
         closeVision();
+        stopAnalysis();
         app.viewId = event.target.value === "" ? null : Number(event.target.value);
         app.actionError = "";
         resetConsent(app.viewId);
@@ -1617,6 +1829,7 @@
         (polling || poll()).then(function () { window.setTimeout(loop, 1000); }, function () { window.setTimeout(loop, 1000); });
       }
       document.addEventListener("visibilitychange", function () {
+        if (document.hidden) stopAnalysis();
         if (document.hidden && session) closeVision(game()?.status === "live" ? "页面曾隐藏，识别已关闭。录音仍在继续，请核对发言人。" : "页面曾隐藏，识别已关闭。");
         else if (!document.hidden && !polling) poll();
       });
