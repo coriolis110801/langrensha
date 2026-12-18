@@ -184,6 +184,9 @@ class NotesTest(unittest.TestCase):
                 "interim": {"mic": "", "game": ""},
                 "segments": [],
                 "timeline": [],
+                "votes": [],
+                "pending_ballots": [],
+                "players": [],
                 "games": [],
             },
         )

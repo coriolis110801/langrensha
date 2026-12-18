@@ -7,7 +7,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from notes import timeline
+from notes import archive, timeline
 
 ROOT = Path(__file__).resolve().parents[1]
 CRASH_ERROR = "采集已中断，已保留落库文字"
@@ -81,10 +81,10 @@ def recover(conn):
     conn.execute("BEGIN IMMEDIATE")
     try:
         rows = conn.execute(
-            "SELECT id, channel, text, start_ms FROM segments WHERE end_ms IS NULL"
+            "SELECT id, channel, text, note, start_ms FROM segments WHERE end_ms IS NULL"
         ).fetchall()
         for row in rows:
-            if row["channel"] == "mic" and row["text"] == "":
+            if row["channel"] == "mic" and not (row["text"] or row["note"]):
                 conn.execute("DELETE FROM segments WHERE id=?", (row["id"],))
                 continue
             duration = max(0, now - row["start_ms"])
@@ -152,6 +152,7 @@ def _schema(conn):
         """
     )
     timeline.install(conn)
+    archive.install(conn)
 
 
 def _game(row):
@@ -286,11 +287,11 @@ def close_open(conn, game_id, end_ms, *, interrupted=True):
     if interrupted:
         timeline.close(conn, game_id)
     rows = conn.execute(
-        "SELECT id, channel, text, start_ms FROM segments WHERE game_id=? AND end_ms IS NULL",
+        "SELECT id, channel, text, note, start_ms FROM segments WHERE game_id=? AND end_ms IS NULL",
         (game_id,),
     ).fetchall()
     for row in rows:
-        if row["channel"] == "mic" and row["text"] == "":
+        if row["channel"] == "mic" and not (row["text"] or row["note"]):
             conn.execute("DELETE FROM segments WHERE id=?", (row["id"],))
             continue
         conn.execute(

@@ -2,6 +2,8 @@
 
 from dataclasses import dataclass, replace
 
+from notes import archive
+
 VOTE = {"election": "sheriff_vote", "day": "exile_vote"}
 SPEECH = {*VOTE, "last_words"}
 PHASES = {*SPEECH, *VOTE.values(), "voting", "night", "waiting"}
@@ -116,4 +118,5 @@ def events(conn, gid, now):
 
 
 def save_ballots(conn, game_id, ballots, context):
-    """WP21 实现。调用方已校验会话并持有同一写事务，不能在此提交。"""
+    """调用方已校验会话并持有同一写事务，不能在此提交。"""
+    archive.save_ballots(conn, game_id, ballots, context)

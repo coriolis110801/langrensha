@@ -4,7 +4,7 @@ import hashlib
 import json
 import threading
 
-from notes import capture, db, timeline, vision
+from notes import archive, capture, db, timeline, vision
 
 _action_lock = threading.Lock()
 
@@ -59,6 +59,7 @@ def state(game_id):
                 raise db.ApiError("无此局", 404)
         segments = db.list_segments(conn, game["id"]) if game else []
         games = db.all_games(conn)
+        events = timeline.events(conn, game["id"], db.now_ms()) if game else []
         body = {
             "ok": True,
             "demo": bool(game and game["mode"] == "demo"),
@@ -67,7 +68,8 @@ def state(game_id):
             "interim": _interim_json(game),
             "segments": [_segment_json(row) for row in segments],
             "games": [_game_brief(row) for row in games],
-            "timeline": timeline.events(conn, game["id"], db.now_ms()) if game else [],
+            "timeline": events,
+            **archive.summary(conn, game["id"] if game else None, segments, events),
         }
     return _dumps(body)
 
@@ -78,7 +80,10 @@ def export_text(game_id):
         game = db.get_game(conn, game_id)
         if game is None:
             raise db.ApiError("无此局", 404)
-        return _markdown(game, db.list_segments(conn, game_id))
+        segments = db.list_segments(conn, game_id)
+        events = timeline.events(conn, game_id, db.now_ms())
+        data = archive.summary(conn, game_id, segments, events)
+        return _markdown(game, segments, data)
 
 
 def _op_new_game(payload, request_id, op, digest):
@@ -282,7 +287,31 @@ def _op_edit(payload, request_id, op, digest):
     return _save(request_id, op, digest, mutate)
 
 
+def _op_vote(payload, request_id, op, digest):
+    game_id = _game_id(payload)
+    if not 1 <= game_id <= 2**63 - 1:
+        raise db.ApiError("game_id 无效")
+
+    def mutate(conn):
+        if not db.get_game(conn, game_id):
+            raise db.ApiError("无此局", 404)
+        try:
+            if op == "set_vote":
+                archive.set_vote(conn, game_id, payload)
+            else:
+                archive.resolve_ballot(conn, game_id, payload)
+        except LookupError as exc:
+            raise db.ApiError(str(exc), 404) from None
+        except ValueError as exc:
+            raise db.ApiError(str(exc)) from None
+        return Outcome(gid=game_id)
+
+    return _save(request_id, op, digest, mutate)
+
+
 _OPS = {
+    "set_vote": _op_vote,
+    "resolve_ballot": _op_vote,
     "new_game": _op_new_game,
     "select": _op_select,
     "set_context": _op_context,
@@ -590,9 +619,10 @@ def _interim_json(game):
     return {"mic": data.get("mic", ""), "game": data.get("game", "")}
 
 
-def _markdown(game, segments):
+def _markdown(game, segments, data):
     lines = ["演示" if game["mode"] == "demo" else f"第{game['id']}局", ""]
     for segment in segments:
+        lines.append(f'<a id="segment-{segment["id"]}"></a>')
         if segment["duration_ms"] is None:
             duration = "未结束"
         else:
@@ -605,4 +635,5 @@ def _markdown(game, segments):
         lines.append(segment["text"])
         lines.append(f"手记：{segment['note']}")
         lines.append("")
+    lines.append(archive.markdown(data, game["my_seat"]))
     return "\n".join(lines).rstrip() + "\n"
