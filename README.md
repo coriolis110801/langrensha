@@ -63,7 +63,7 @@ tesseract --list-langs
 **离线自检**使用临时数据库和合成画面，不连接 MuMu。最后一组测试调用真实的本机 Tesseract，缺少程序或英文语言包时会跳过。日志中的 4xx 和 503 包含预期的异常，请以最终测试结果为准。合成画面不能反映实机准确率。
 
 ```bash
-.venv/bin/python -m unittest notes.test_frames notes.test_speaker notes.test_vision notes.test_vision_flow notes.test_number notes.test_number_flow -v
+.venv/bin/python -m unittest notes.test_frames notes.test_speaker notes.test_vision notes.test_vision_flow notes.test_number notes.test_short_turns notes.test_number_flow -v
 ```
 
 **用 MuMu 试选座**会在本机笔记库新增一局。
@@ -71,6 +71,8 @@ tesseract --list-langs
 1. 只运行一个 MuMu 实例，将狼人杀保持在模拟器前台，使用 9∶16 竖屏，建议 1440×2560。
 2. 打开发言笔记，选「我的座位」，点「开新局」。保持「待开始」，无需勾选采集同意，也不用点「开始采集」或「演示新局」。自动识别只支持最近新建且未结束的一局。
 3. 点「开启号码识别」。连续两帧读到同一号码后，「当前发言人」会选中对应座号。换人首帧、没有发言标签、读不清或取帧失败时会清空选座。
+
+**短发言仍可能漏选**。1440×2560 且画面格式匹配时只传回标签所在的 50 行，其他尺寸或不支持快速取帧时会改取整张 PNG。页面按顺序请求，目标间隔 250 毫秒，实际速度受取帧、文字识别和浏览器调度影响。两次识别开始时间相隔超过 1.5 秒时，从当前帧重新确认。只读到一帧就换人时不会选中，连续两帧都读成同一个错号时仍可能选错。
 
 **手动接管**。直接点「当前发言人」下的座号，或在笔记页面按 `1`–`9`，`0` 选 10 号，`-` 选 11 号，`=` 选 12 号。使用快捷键时保持笔记页面在前台，焦点离开输入框、下拉框和弹窗。手动选座、暂停采集、换天或换轮都会暂停识别，同局可点「继续识别」。点「关闭」停止取帧并保留当前座位，切局或结束本局也会关闭识别。
 
