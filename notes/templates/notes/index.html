@@ -227,6 +227,27 @@
     .dlg-actions { display: flex; justify-content: flex-end; gap: 0.4rem; margin-top: 0.6rem; }
     .dlg-actions button { min-width: 4.5rem; padding: 0.3rem 0.6rem; border-radius: 7px; border: 1px solid var(--line); background: var(--card); }
     .dlg-actions .primary { background: var(--green); color: #f6f1e6; border-color: var(--green); }
+    #vision-dialog { width: min(45rem, 96vw); max-height: 94dvh; overflow: auto; }
+    .vision-layout { display: grid; grid-template-columns: minmax(0, 1fr) 16rem; gap: 1rem; }
+    #vision-frame { position: relative; justify-self: center; align-self: start; max-width: 100%; overflow: hidden; }
+    #vision-image { display: block; max-width: 100%; max-height: 80dvh; cursor: crosshair; }
+    #vision-marks { position: absolute; inset: 0; pointer-events: none; }
+    #vision-marks span {
+      position: absolute; transform: translate(-50%, -50%); aspect-ratio: 1;
+      outline: 2px solid #ffcf41; box-shadow: 0 0 0 3px #282012;
+    }
+    #vision-marks b {
+      position: absolute; bottom: 100%; left: 50%; transform: translateX(-50%);
+      background: #ffcf41; color: #211806; padding: 0 3px; font-size: 12px;
+    }
+    .vision-actions { display: flex; flex-wrap: wrap; gap: 0.35rem; }
+    .vision-actions button { flex: 1 0 auto; width: auto; font-size: 13px; }
+    #vision-size { width: 5rem; border: 1px solid var(--line); padding: 0.25rem; border-radius: 6px; }
+    #vision-active { width: auto; }
+    @media (max-width: 580px) {
+      .vision-layout { grid-template-columns: minmax(0, 1fr); gap: 0.25rem; }
+      #vision-image { max-height: 49dvh; }
+    }
     @media (max-width: 720px) {
       body { font-size: 13px; }
       .app { grid-template-columns: 9.4rem minmax(0, 1fr); }
@@ -264,6 +285,18 @@
         <h2>当前发言人</h2>
         <div id="speaker-seats" class="seats"></div>
         <button type="button" id="clear-speaker" class="ghost">不指定</button>
+      </section>
+
+      <section id="vision-panel" hidden>
+        <h2>自动识别发言人</h2>
+        <div class="hint" id="vision-status" role="status"></div>
+        <p id="vision-warning" class="banner" role="alert"></p>
+        <div class="vision-actions">
+          <button id="vision-preview" class="act">截取一帧校准</button>
+          <button id="vision-reuse" class="primary" hidden>继续识别</button>
+          <button id="vision-disable" class="act" hidden>关闭</button>
+        </div>
+        <p class="hint">手动选座会暂停识别。识别不会启动录音。</p>
       </section>
 
       <section>
@@ -327,6 +360,32 @@
       <div id="timeline"></div>
     </main>
   </div>
+
+  <dialog id="vision-dialog" aria-labelledby="vision-title">
+    <h3 id="vision-title">校准发言标志</h3>
+    <div class="vision-layout">
+      <div id="vision-frame">
+        <img id="vision-image" alt="游戏预览，按座号依次点击发言标志中心" draggable="false">
+        <div id="vision-marks" aria-hidden="true"></div>
+      </div>
+      <div>
+        <strong id="vision-guide" role="status"></strong>
+        <p>仅一人亮起时，从 1 号起按顺序点每个座位的标志中心（2–12 人）。调整方框，让它刚好圈住标志，避开文字和头像。</p>
+        <div class="vision-actions">
+          <button id="vision-undo" class="act">撤销</button>
+          <button id="vision-reset" class="act">重置</button>
+        </div>
+        <p><label>画面中亮起的座位 <select id="vision-active"></select></label></p>
+        <label>标志边长占图宽（1.5–10%） <input id="vision-size" type="number" min="1.5" max="10" step="any" required value="5"> %</label>
+        <p class="hint">预览只在内存保留 5 分钟。开启后逐帧识别，连续两帧确认才选座，空档可能漏字。遮挡可能误判，布局变化请重新校准。</p>
+        <p id="vision-error" class="banner" role="alert"></p>
+        <div class="vision-actions">
+          <button id="vision-cancel" class="act">取消</button>
+          <button id="vision-enable" class="primary">校准并开启</button>
+        </div>
+      </div>
+    </div>
+  </dialog>
 
   <dialog id="editor" aria-labelledby="edit-title">
     <h3 id="edit-title">修改发言</h3>
@@ -458,7 +517,180 @@
         return job;
       }
 
+      const v = name => document.getElementById("vision-" + name);
+      const dialog = v("dialog"), image = v("image"), activeSeat = v("active"), size = v("size");
+      const points = [];
+      let session = null, pending = false, nextFrame, expiry;
+
+      function canRecognize() {
+        const row = game();
+        return row && row.status !== "stopped" && games()[0]?.id === row.id &&
+          (app.viewId == null || app.viewId === row.id);
+      }
+
+      function paintVision() {
+        const available = canRecognize();
+        v("panel").hidden = !available;
+        v("preview").disabled = !available || pending || app.busy;
+        v("reuse").hidden = session?.mode !== "paused";
+        v("reuse").disabled = pending || app.busy;
+        v("disable").hidden = !session;
+        v("status").textContent = session?.status || "未开启";
+      }
+
+      async function visionRequest(op, state, fields) {
+        const response = await fetch("/notes/vision/", {
+          method: "POST", cache: "no-store", keepalive: op === "disable",
+          headers: { "Content-Type": "application/json", "X-CSRFToken": csrfToken() },
+          body: JSON.stringify({ op, game_id: state.id, token: state.token, ...fields })
+        });
+        if (response.status === 403) throw new Error("请求被拒绝，请刷新页面后重试");
+        const data = await response.json().catch(() => null);
+        if (!response.ok || !data?.ok) {
+          const error = new Error(data?.error || "识别请求失败，请重新校准");
+          error.status = response.status;
+          throw error;
+        }
+        return data;
+      }
+
+      function releasePreview() {
+        clearTimeout(expiry);
+        image.removeAttribute("src");
+        points.length = 0;
+        v("marks").replaceChildren();
+        activeSeat.replaceChildren();
+        if (dialog.open) dialog.close();
+      }
+
+      function discard(state) {
+        if (state.token) visionRequest("disable", state).catch(error => {
+          if (!session && error.status !== 409 && game()?.id === state.id && canRecognize()) v("warning").textContent = "页面已停止识别，未能确认服务端清理。";
+        });
+      }
+
+      function closeVision(message = "") {
+        clearTimeout(nextFrame);
+        const old = session;
+        session = null;
+        releasePreview();
+        v("warning").textContent = message;
+        if (old) discard(old);
+        paintVision();
+      }
+
+      function suspendVision(message = "") {
+        if (!session) return;
+        if (session.mode !== "running") {
+          if (session.mode !== "paused") closeVision(message);
+          return;
+        }
+        clearTimeout(nextFrame);
+        // Change identity so a pending frame cannot repaint or schedule another request.
+        session = { ...session, mode: "paused", status: "已暂停" };
+        v("warning").textContent = message;
+        paintVision();
+      }
+
+      function drawPoints() {
+        const selected = activeSeat.value;
+        activeSeat.replaceChildren(new Option("请选择", ""));
+        v("marks").replaceChildren();
+        points.forEach(([x, y], i) => {
+          activeSeat.add(new Option((i + 1) + " 号", i + 1));
+          const box = document.createElement("span");
+          box.style.left = x * 100 + "%";
+          box.style.top = y * 100 + "%";
+          box.style.width = (size.validity.valid ? size.valueAsNumber : 5) + "%";
+          box.appendChild(el("b", "", i + 1));
+          v("marks").appendChild(box);
+        });
+        if (Number(selected) <= points.length) activeSeat.value = selected;
+        const count = points.length;
+        v("guide").textContent = pending ? (count ? "正在校准…" : "正在读取画面…") :
+          count === 12 ? "已标记 12 个座位" : "请点击 " + (count + 1) + " 号标志中心";
+        v("reset").disabled = v("undo").disabled = pending || !count;
+        activeSeat.disabled = size.disabled = pending;
+        v("enable").disabled = pending || count < 2 || !activeSeat.value || !size.validity.valid;
+      }
+
+      async function recognize(op) {
+        if (pending || !canRecognize()) return;
+        if (op === "preview") {
+          closeVision();
+          session = { id: game().id, mode: "preview", status: "正在读取画面…" };
+          size.value = 5;
+          dialog.showModal();
+          expiry = setTimeout(() => closeVision("预览已过期，请重新校准"), 300000);
+        }
+        const state = session;
+        if (!state) return;
+        if (op === "reuse") {
+          state.mode = "resuming";
+          state.status = "正在继续识别…";
+        }
+        pending = true;
+        paintVision();
+        v("error").textContent = "";
+        if (dialog.open) drawPoints();
+        try {
+          const fields = op === "tick" ? { seq: ++state.seq } :
+            op === "calibrate" ? { points, active: Number(activeSeat.value), size: size.valueAsNumber / 100 } : {};
+          const data = await visionRequest(op, state, fields);
+          if (state !== session) {
+            if (data.token) discard({ id: state.id, token: data.token });
+            return;
+          }
+          if (op === "preview") {
+            state.token = data.token;
+            if (!data.image?.startsWith("data:image/png;base64,")) throw new Error("预览格式错误");
+            image.src = data.image;
+            return;
+          }
+          if (op === "tick") {
+            if (data.seq !== state.seq) throw new Error("帧序号不匹配，请重新校准");
+            state.status = "识别中 · " + (data.seat == null ? "未确认" : data.seat + " 号") +
+              (data.score == null ? "" : " · 相似度 " + Math.round(data.score * 100) + "%");
+            v("warning").textContent = data.warning;
+          } else {
+            releasePreview();
+            Object.assign(state, { mode: "running", token: data.token, seq: 0, status: "识别中…" });
+            v("warning").textContent = "";
+          }
+          nextFrame = setTimeout(() => recognize("tick"), op === "tick" ? 350 : 0);
+        } catch (error) {
+          if (state !== session) return;
+          const message = error instanceof TypeError ? "网络异常，请重新校准" : error.message;
+          if (op === "calibrate" && error.status === 400) v("error").textContent = message;
+          else if (op === "tick" && error.status === 409) suspendVision(message);
+          else closeVision(message);
+        } finally {
+          pending = false;
+          paintVision();
+          if (dialog.open) drawPoints();
+        }
+      }
+
+      image.onclick = event => {
+        if (!dialog.open || pending || !image.naturalWidth || points.length >= 12) return;
+        const rect = image.getBoundingClientRect();
+        points.push([(event.clientX - rect.left) / rect.width, (event.clientY - rect.top) / rect.height]);
+        drawPoints();
+      };
+      image.onerror = () => { if (image.hasAttribute("src")) closeVision("无法加载预览，请重试"); };
+      v("undo").onclick = () => { points.pop(); drawPoints(); };
+      v("reset").onclick = () => { points.length = 0; drawPoints(); };
+      size.oninput = activeSeat.onchange = drawPoints;
+      v("preview").onclick = () => recognize("preview");
+      v("enable").onclick = () => recognize("calibrate");
+      v("reuse").onclick = () => recognize("reuse");
+      v("cancel").onclick = v("disable").onclick = () => closeVision();
+      dialog.oncancel = event => { event.preventDefault(); closeVision(); };
+      window.addEventListener("pagehide", () => closeVision());
+
       function act(op, fields) {
+        if (op === "new_game" || op === "stop") closeVision();
+        if (["select", "pause", "next_day", "next_round"].includes(op)) suspendVision();
         epoch += 1;
         var payload = { request_id: rid(), op: op };
         Object.keys(fields).forEach(function (key) { payload[key] = fields[key]; });
@@ -492,8 +724,12 @@
               fail((data && data.error) || "无法读取对局");
               return;
             }
+            const previous = game();
             app.data = data;
             var gid = data.game ? data.game.id : null;
+            if (session && (!canRecognize() || session.id !== gid)) closeVision();
+            if (session && previous && (previous.day !== data.game.day || previous.round !== data.game.round ||
+                (previous.status === "live" && data.game.status === "paused"))) suspendVision();
             if (gid !== app.consentGameId) resetConsent(gid);
             if (!app.mySeatTouched && app.mySeatPick == null && data.game) app.mySeatPick = data.game.my_seat;
             paint();
@@ -573,6 +809,7 @@
 
       function paintControls() {
         var row = game();
+        paintVision();
         var status = row ? row.status : "";
         var blocked = row ? liveElsewhere(row.id) : anyLive();
         var idleLive = !!row && status === "idle" && (row.mode == null || row.mode === "live");
@@ -943,7 +1180,7 @@
         if (!document.hasFocus() || document.hidden || event.repeat || event.isComposing) return;
         if (event.metaKey || event.ctrlKey || event.altKey) return;
         var dialog = document.getElementById("editor");
-        if (dialog.open) return;
+        if (dialog.open || v("dialog").open) return;
         var target = event.target;
         if (target && target.closest && target.closest("input, textarea, select, [contenteditable='true']")) return;
         var key = event.key;
@@ -1006,6 +1243,7 @@
           fail("请先完成或取消正在修改的发言");
           return;
         }
+        closeVision();
         app.viewId = event.target.value === "" ? null : Number(event.target.value);
         app.actionError = "";
         resetConsent(app.viewId);
