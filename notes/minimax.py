@@ -107,8 +107,8 @@ def _text(output):
 
 
 def infer(prompt: str) -> str:
-    """只接受非空 UTF-8 文本，返回网关第一项正文。总时限 60 秒。"""
-    deadline = monotonic() + 60
+    """只接受非空 UTF-8 文本，返回网关第一项正文。总时限 180 秒。"""
+    deadline = monotonic() + 180
     if not isinstance(prompt, str):
         raise MiniMaxError("MiniMax 输入须为非空文本")
     if len(prompt) > _MAX_PROMPT:

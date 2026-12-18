@@ -43,6 +43,14 @@ class DeduceTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             build_prompt(_state(), [])
 
+    def test_ordinary_unscored_votes_remain_in_evidence_without_output_rows(self):
+        self.data["votes"][-1]["target"] = 5
+        prompt = build_prompt(self.data, [])
+        self.assertIn("逐一考虑所有玩家", prompt)
+        self.assertIn("仅有普通票、没有发言或说法、无异常且不评分的座号可略过", prompt)
+        self.assertIn("V1E1-7", prompt)
+        self.assertEqual(parse_result(_result([_player()]), self.data)["players"], [_player()])
+
     def test_short_fenced_response_and_no_local_ranking(self):
         rows = [_player(seat=7, summary="首日弃票", reason="", counter="", score=None,
                         refs=["V1E1-7"]), _player()]

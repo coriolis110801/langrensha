@@ -53,7 +53,7 @@ class MiniMaxTests(unittest.TestCase):
             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         self.assertTrue(proc.stdin.closed)
         self.assertEqual(self.received.read(), prompt.encode("utf-8"))
-        self.assertTrue(0 < proc.wait.call_args.kwargs["timeout"] <= 60)
+        self.assertTrue(0 < proc.wait.call_args.kwargs["timeout"] <= 180)
         proc.kill.assert_not_called()
 
     def test_reject_invalid_and_oversize_input_before_start(self):
@@ -98,14 +98,21 @@ class MiniMaxTests(unittest.TestCase):
         self.error("离线")
         self.assertEqual(self.spawn.call_count, 3)
 
+    def test_response_after_68_seconds_within_shared_budget(self):
+        proc = self.gateway(_reply())
+        with patch.object(minimax, "monotonic", side_effect=[10] + [78.37] * 10):
+            self.assertEqual(infer("模拟输入"), "模拟正文\n第二行")
+        self.assertAlmostEqual(proc.wait.call_args.kwargs["timeout"], 111.63)
+        proc.kill.assert_not_called()
+
     def test_timeout_includes_process_start_and_wait_and_kills_process(self):
         proc = self.gateway(_reply())
-        with patch.object(minimax, "monotonic", side_effect=[10, 70]):
+        with patch.object(minimax, "monotonic", side_effect=[10, 190]):
             self.error("超时")
         proc.kill.assert_called_once_with()
         proc = self.gateway(_reply())
         proc.wait.side_effect = subprocess.TimeoutExpired("私有细节", 5)
-        with patch.object(minimax, "monotonic", side_effect=[10] + [65] * 10):
+        with patch.object(minimax, "monotonic", side_effect=[10] + [185] * 10):
             self.error("超时")
         proc.wait.assert_called_once_with(timeout=5)
         proc.kill.assert_called_once_with()
