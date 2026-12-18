@@ -247,7 +247,11 @@
     .grid button:hover, .strip button:hover { border-color: var(--green); }
     .grid button.manual { box-shadow: inset 3px 0 var(--amber); }
     .review { border-color: var(--amber); }
-    #correct input { width: 100%; padding: .28rem; margin-top: .2rem; background: var(--card); border: 1px solid var(--line); border-radius: 7px; }
+    #board-select { width: auto; margin: 0; }
+    #claim-fields { display:grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: .35rem; }
+    #claim-fields label { min-width:0; }
+    .card summary { color:var(--green); cursor:pointer; }
+    #claim-fields input, #correct input { width: 100%; padding: .28rem; margin-top: .2rem; background: var(--card); border: 1px solid var(--line); border-radius: 7px; }
     .dlg-actions { flex-wrap: wrap; }
     .dlg-actions .primary { width: auto; margin: 0; }
     @media (max-width: 520px) {
@@ -346,6 +350,11 @@
       <div class="top">
         <div id="badge-main" class="badge none" aria-hidden="true"><span class="dot"></span><span id="badge-main-text">未开局</span></div>
         <p class="meta" id="top-meta"><span>第 — 天 · 第 — 轮</span><span>顺序 —</span></p>
+        <strong id="board-name"></strong>
+        <select id="board-select" aria-label="修正板子" disabled>
+          <option disabled selected>修正板子</option>
+          <option>镜隐迷踪</option><option>奇迹商人</option><option value="">恢复自动</option>
+        </select>
         <button class="linkish" id="context" hidden>修正天轮和阶段</button>
       </div>
       <div class="live-text">
@@ -364,6 +373,7 @@
         <button class="seat" data-view="timeline">时间线</button>
         <button class="seat" data-view="votes">票型<span id="count"></span></button>
         <button class="seat" data-view="players">玩家</button>
+        <button class="seat" id="board-tab">板子笔记</button>
       </nav>
       <div id="player-seats" class="strip" aria-label="查看玩家" hidden></div>
       <div id="vote-tools" hidden>
@@ -374,6 +384,18 @@
     </main>
   </div>
 
+  <dialog id="claim-dialog" aria-labelledby="claim-title">
+    <form id="claim-form">
+      <h3 id="claim-title"></h3>
+      <div id="claim-fields"></div>
+      <label class="field">备注（可选）<textarea name="note" rows="2"></textarea></label>
+      <p id="claim-error" role="alert" class="banner"></p>
+      <div class="dlg-actions">
+        <button type="button" id="claim-cancel">取消</button>
+        <button id="claim-save" class="primary">保存</button>
+      </div>
+    </form>
+  </dialog>
   <dialog id="correct" aria-labelledby="correct-title">
     <form id="correction">
       <h3 id="correct-title"></h3>
@@ -807,6 +829,8 @@
       function paintControls() {
         var row = game();
         paintVision();
+        setDisabled("board-select", app.busy || !row || (app.viewId != null && row.id !== app.viewId));
+        setDisabled("claim-save", app.busy);
         setDisabled("confirm-correction", app.busy);
         setDisabled("cancel-correction", app.busy);
         var status = row ? row.status : "";
@@ -951,10 +975,178 @@
         });
       };
 
+      const claimDialog = byId("claim-dialog"), claimForm = byId("claim-form");
+      const boardSelect = byId("board-select");
+      const sources = {unknown:"未确认", unsupported:"暂不支持", auto:"自动识别", manual:"手动指定"};
+      const kinds = {role:"角色自称", mirror:"镜验", gift:"交易"};
+      let draft;
+      function lockClaim(item) {
+        return {game_id:game().id, board:app.data.board.name, ...(item && {id:item.id, rev:item.rev})};
+      }
+      function validClaim(lock) {
+        return game()?.id === lock.game_id && app.data.board?.name === lock.board &&
+          (app.viewId == null || app.viewId === lock.game_id) &&
+          (!lock.id || app.data.claims.some(c => c.id === lock.id && c.rev === lock.rev && !c.withdrawn));
+      }
+      function paintBoard() {
+        const board = app.data?.board;
+        byId("board-name").textContent = game() && board ?
+          [board.name || "板子", sources[board.source]].join(" · ") : "";
+        if (claimDialog.open && !validClaim(draft)) {
+          claimDialog.close();
+          fail("对局、板子或说法已更新，请重新填写。");
+        }
+      }
+      boardSelect.onchange = () => {
+        const game_id = game().id, name = boardSelect.value || null;
+        boardSelect.selectedIndex = 0;
+        run(async () => {
+          if (game()?.id !== game_id) return;
+          await act("set_board", {game_id, name});
+          await poll();
+        });
+      };
+
+      function claimText(c) {
+        let text = seatName(c.speaker);
+        if (c.kind === "role") text += " 自称 " + c.role;
+        if (c.kind === "mirror") text += " 报第 " + c.night + " 夜镜验 " + seatName(c.target) + " 为 " + c.role;
+        if (c.kind === "gift") {
+          text += " 报第 " + c.night + " 夜交易 · 商人 " + seatName(c.merchant) +
+            " → 幸运儿 " + seatName(c.lucky) + " · " + c.skill + "（" + c.usage + "）";
+          if (c.use_night) text += " · 第 " + c.use_night + " 夜使用";
+          if (c.target) text += " · 目标 " + seatName(c.target);
+          if (c.result) text += " · 结果 " + c.result;
+        }
+        return text + (c.note ? " · " + c.note : "");
+      }
+
+      function openClaim(item) {
+        if (app.busy) return;
+        draft = lockClaim(item);
+        const initial = item?.claim || {kind:"role", usage:"未透露"};
+        byId("claim-title").textContent = draft.board + (item ? " · 修正 #" + item.id : " · 新增说法");
+        byId("claim-error").textContent = "";
+        claimForm.elements.note.value = initial.note || "";
+        const seats = Array.from({length:12}, (_, i) => i + 1);
+        const box = byId("claim-fields");
+        const merchant = draft.board === "奇迹商人";
+        function build(values) {
+          box.replaceChildren();
+          function field(name, label, choices, optional = false) {
+            const wrap = el("label", "field", label + (optional ? "（可选）" : ""));
+            const input = el(choices ? "select" : "input");
+            input.name = name;
+            input.required = !optional;
+            if (choices) {
+              input.add(new Option(optional ? "未透露" : "请选择", ""));
+              for (const v of choices) input.add(new Option(choices === seats ? seatName(v) : kinds[v] || v, v));
+            } else {
+              input.type = "number";
+              input.min = 1;
+              input.max = 2147483647;
+            }
+            input.value = values[name] ?? "";
+            wrap.append(input);
+            box.append(wrap);
+          }
+          field("kind", "说法类型", ["role", merchant ? "gift" : "mirror"]);
+          field("speaker", "谁说的", seats);
+          if (values.kind !== "role") field("night", merchant ? "赠送夜序" : "查验夜序");
+          if (values.kind === "mirror") field("target", "查验目标", seats);
+          if (values.kind !== "gift") {
+            const roles = Object.keys(app.data.board.roles);
+            if (merchant) roles.push("猎人");
+            field("role", values.kind === "role" ? "自称角色" : "查验结果", roles);
+          } else {
+            field("merchant", "商人", seats);
+            field("lucky", "幸运儿", seats);
+            field("skill", "赠送技能", ["查验","毒药","守护"]);
+            field("usage", "使用情况", ["未透露","未用","已用"]);
+            if (values.usage === "已用") {
+              field("use_night", "使用夜序", null, true);
+              field("target", "使用目标", seats, true);
+              if (values.skill === "查验") field("result", "查验结果", ["好人","狼人"], true);
+            }
+          }
+        }
+        build(initial);
+        box.onchange = event => {
+          const name = event.target.name;
+          if (!["kind","usage","skill"].includes(name)) return;
+          const values = Object.fromEntries(new FormData(claimForm));
+          build(name === "kind" ? {kind:values.kind, speaker:values.speaker, usage:"未透露"} : values);
+          claimForm.elements.namedItem(name).focus();
+        };
+        claimDialog.showModal();
+      }
+      byId("claim-cancel").onclick = () => claimDialog.close();
+      claimForm.onsubmit = event => {
+        event.preventDefault();
+        if (app.busy) return;
+        const claim = {};
+        for (const [key,value] of new FormData(claimForm)) {
+          if (value) claim[key] = ["speaker","merchant","lucky","night","use_night","target"].includes(key) ? Number(value) : value;
+        }
+        saveClaim(draft, claim);
+      };
+      function saveClaim(lock, claim) {
+        run(async () => {
+          if (!validClaim(lock)) return fail("说法已变更，请重新核对。");
+          const result = await act(!claim ? "withdraw_claim" : lock.id ? "edit_claim" : "add_claim",
+            claim ? {...lock, claim} : lock);
+          if (claim && draft === lock && claimDialog.open) {
+            if (result) claimDialog.close();
+            else byId("claim-error").textContent = app.actionError;
+          }
+          await poll();
+        });
+      }
+
+      function renderBoard(root, data) {
+        const b = data.board;
+        if (!b?.name || !["manual","auto"].includes(b.source)) {
+          root.append(el("p", "empty", b?.source === "unsupported" ? "暂不支持此板子，可在顶栏修正。" :
+            "开启识别后自动读取板名，也可在顶栏手动选择板子。"));
+          return;
+        }
+        const add = el("button", "linkish", "＋ 新增说法");
+        add.id = "claim-add";
+        add.onclick = () => openClaim();
+        const info = el("article", "card game");
+        const head = el("header");
+        head.append(el("strong", "", b.name + " · 说法均待验证"), add);
+        info.append(head, el("p", "", Object.entries(b.roles).map(([role,n]) => role + " ×" + n).join("　")));
+        for (const tip of b.tips) info.append(el("p", "hint", tip));
+        root.append(info);
+        for (const w of data.warnings) root.append(el("p", "banner", "#" + w.claim_ids.join("、#") + " · " + w.message));
+        for (const item of data.claims) {
+          const card = el("article", "card");
+          const title = el("header");
+          title.append(el("strong", "", "#" + item.id + " · " + kinds[item.claim.kind] + (item.withdrawn ? " · 已撤回" : " · 待验证")));
+          if (!item.withdrawn) {
+            const edit = el("button", "linkish", "修正"), undo = el("button", "linkish", "撤回");
+            edit.onclick = () => openClaim(item);
+            undo.onclick = () => { if (!app.busy) saveClaim(lockClaim(item)); };
+            const tools = el("div", "strip");
+            tools.append(edit, undo);
+            title.append(tools);
+          }
+          card.append(title, el("p", item.withdrawn ? "hint" : "", claimText(item.claim)));
+          if (item.history.length) {
+            const history = el("details");
+            history.append(el("summary", "", "修订历史 · 当前第 " + item.rev + " 版"));
+            for (const old of item.history) history.append(el("p", "hint", "第 " + old.rev + " 版 · " + claimText(old.claim)));
+            card.append(history);
+          }
+          root.append(card);
+        }
+      }
+
       let view = "timeline", playerSeat = 1;
-      const tabs = document.querySelectorAll("[data-view]");
+      const tabs = document.querySelectorAll("[data-view], #board-tab");
       tabs.forEach(tab => tab.onclick = () => {
-        view = tab.dataset.view;
+        view = tab.dataset.view || "board";
         renderTimeline();
       });
       buildSeats("player-seats", seat => {
@@ -1016,12 +1208,15 @@
         for (const vote of player.cast) card.append(el("p", "", voteLabel(vote) + "　投出 → " + seatName(vote.target)));
         for (const vote of player.received) card.append(el("p", "", voteLabel(vote) + "　收到 ← " + seatName(vote.voter)));
         card.append(el("p", "hint", "仅统计已确认的票型。"));
+        for (const item of app.data.claims || []) {
+          if (player.claim_ids?.includes(item.id)) card.append(el("p", "", "待验证 #" + item.id + " · " + claimText(item.claim)));
+        }
         root.append(card);
       }
 
       function renderTimeline() {
         const root = byId("timeline"), row = game(), data = app.data;
-        tabs.forEach(tab => tab.setAttribute("aria-pressed", String(view === tab.dataset.view)));
+        tabs.forEach(tab => tab.setAttribute("aria-pressed", String(view === (tab.dataset.view || "board"))));
         byId("count").textContent = data?.pending_ballots?.length ? " · 待核对 " + data.pending_ballots.length : "";
         byId("vote-tools").hidden = !row || view !== "votes";
         byId("player-seats").hidden = !row || view !== "players";
@@ -1038,7 +1233,7 @@
             .sort((a, b) => a.start_ms - b.start_ms);
         } else if (player && view === "players") shown = player.speeches;
         const key = JSON.stringify([row?.id, view, app.filter, view === "votes" ? [data?.votes, data?.pending_ballots] :
-          view === "players" ? player : shown]);
+          view === "board" ? [data?.board,data?.claims,data?.warnings] : view === "players" ? [player,data?.claims] : shown]);
         if (key === app.timelineKey) return;
         app.timelineKey = key;
         root.replaceChildren();
@@ -1046,6 +1241,7 @@
           root.append(el("p", "empty", "还没有对局。先选择我的座位，再开局或开始演示。"));
           return;
         }
+        if (view === "board") return renderBoard(root, data);
         if (view === "votes") return renderVotes(root, data);
         if (view === "players") renderPlayer(root, player);
         if (!shown.length) root.append(el("p", "empty", "暂无发言。"));
@@ -1105,6 +1301,7 @@
 
       function paint() {
         paintStatus();
+        paintBoard();
         paintControls();
         paintInterim();
         renderHistory();
@@ -1319,6 +1516,7 @@
         if (!document.hasFocus() || document.hidden || event.repeat || event.isComposing) return;
         if (event.metaKey || event.ctrlKey || event.altKey) return;
         var dialog = document.getElementById("editor");
+        if (claimDialog.open) return;
         if (dialog.open || byId("correct").open) return;
         var target = event.target;
         if (target && target.closest && target.closest("input, textarea, select, [contenteditable='true']")) return;
