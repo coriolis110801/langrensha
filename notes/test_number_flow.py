@@ -33,7 +33,9 @@ class NumberFlowTests(unittest.TestCase):
         db.reset()
         self.addCleanup(db.reset)
         self.addCleanup(service.speaker._clear)
-        self.read = self.enterContext(patch.object(frames, "capture_frame"))
+        full = self.enterContext(patch.object(frames, "capture_frame", side_effect=AssertionError))
+        self.addCleanup(full.assert_not_called)
+        self.read = self.enterContext(patch.object(frames, "capture_number_frame"))
         begin = self.enterContext(patch.object(capture, "begin", side_effect=AssertionError))
         self.addCleanup(begin.assert_not_called)
         self.client = Client(enforce_csrf_checks=True, HTTP_HOST="127.0.0.1")
@@ -63,7 +65,9 @@ class NumberFlowTests(unittest.TestCase):
         self.assertEqual(state["segments"], [])
 
     def tick(self, seq, image, expected):
-        self.read.return_value = image
+        frame = Image.new("RGB", image.size)
+        frame.paste(image.crop((0, 1536, 1440, 1586)), (0, 1536))
+        self.read.return_value = frame
         result = self.post("vision", "tick", game_id=self.gid, token=self.token, seq=seq)
         self.assertEqual((result["seq"], result["seat"], result["score"], result["warning"]),
                          (seq, expected, None, ""))

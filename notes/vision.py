@@ -207,7 +207,10 @@ class Vision:
     def _tick(self, state, before, detector):
         warning = ""
         try:
-            image = frames.capture_frame()
+            if isinstance(detector, NumberDetector):
+                image = frames.capture_number_frame()
+            else:
+                image = frames.capture_frame()
             try:
                 seat, score = detector.update(image)
             finally:

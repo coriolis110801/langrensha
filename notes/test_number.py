@@ -217,6 +217,14 @@ class NumberTests(unittest.TestCase):
         self.assertEqual(detector.update(_frame("11")), (11, None))
         self.assertEqual(detector.update(_frame("11")), (11, None))
 
+    @patch("notes.number.monotonic", side_effect=[0, 1.5, 3.001, 3.251])
+    def test_confirmation_expires_after_long_gap_without_reusing_ocr(self, clock):
+        detector = NumberDetector()
+        self.run.return_value.stdout = b"8"
+        for expected in (None, 8, None, 8):
+            self.assertEqual(detector.update(_frame()), (expected, None))
+        self.assertEqual(self.run.call_count, 4)
+
     def test_invalid_frames_and_missing_tool(self):
         closed = _frame()
         closed.close()

@@ -36,6 +36,7 @@ class VisionTests(unittest.TestCase):
         self.enterContext(patch.object(capture, "release_game"))
         self.flush = self.enterContext(patch.object(capture, "wait_flush", return_value=True))
         self.read = self.enterContext(patch.object(frames, "capture_frame", side_effect=lambda: _frame(1)))
+        self.number_frame = self.enterContext(patch.object(frames, "capture_number_frame", side_effect=AssertionError))
         self.addCleanup(service.speaker._clear)
         self.client = Client(enforce_csrf_checks=True, HTTP_HOST="127.0.0.1")
         self.client.get("/notes/")
@@ -96,6 +97,7 @@ class VisionTests(unittest.TestCase):
         which.assert_not_called()
         self.assertIn("未找到 Tesseract", self.post("number", 503)["error"])
         self.read.assert_not_called()
+        self.number_frame.assert_not_called()
         self.begin.assert_not_called()
 
     @patch("notes.number.shutil.which", return_value="tesseract")
@@ -104,12 +106,16 @@ class VisionTests(unittest.TestCase):
         opened = self.post("number")
         self.assertEqual(set(opened), {"ok", "token"})
         token = opened["token"]
-        self.read.assert_not_called()
+        self.addCleanup(self.read.assert_not_called)
+        self.number_frame.assert_not_called()
+        self.number_frame.side_effect = lambda: _frame(1)
         for seq, expected in [(1, None), (2, 12)]:
             tick = self.tick(token, seq)
             self.assertIsNone(tick["score"])
             self.assertEqual(tick["seat"], expected)
             self.assertEqual(self.game()["selected_seat"], expected)
+        self.assertEqual(self.number_frame.call_count, 2)
+        self.assertEqual(recognize.call_count, 2)
         self.begin.assert_not_called()
         self.action("start", status=400)
         self.action("start", consent=True)
@@ -139,6 +145,30 @@ class VisionTests(unittest.TestCase):
         self.post("disable", token=new)
         self.post("reuse", 409, token=new)
         self.begin.assert_called_once()
+
+    @patch("notes.number.shutil.which", return_value="tesseract")
+    @patch("notes.number.read_number", return_value=7)
+    def test_number_capture_failure_and_disable_during_capture(self, recognize, which):
+        self.addCleanup(self.read.assert_not_called)
+        token = self.post("number")["token"]
+        self.number_frame.side_effect = [_frame(1), _frame(1), frames.FrameError("读取超时"), _frame(1)]
+        self.assertIsNone(self.tick(token, 1)["seat"])
+        self.assertEqual(self.tick(token, 2)["seat"], 7)
+        self.assertEqual(self.tick(token, 3)["warning"], "读取超时")
+        self.assertIsNone(self.game()["selected_seat"])
+        self.assertIsNone(self.tick(token, 4)["seat"])
+
+        def disable_during_read():
+            self.post("disable", token=token)
+            return _frame(1)
+
+        self.number_frame.side_effect = disable_during_read
+        self.tick(token, 5, 409)
+        self.tick(token, 6, 409)
+        self.assertIsNone(self.game()["selected_seat"])
+        self.assertEqual(self.number_frame.call_count, 5)
+        self.assertEqual(recognize.call_count, 4)
+        self.begin.assert_not_called()
 
     def test_single_preview_expiry_retry_and_disposal(self):
         self.read.side_effect = frames.FrameError("请检查前台")
@@ -200,6 +230,7 @@ class VisionTests(unittest.TestCase):
         self.assertIsNone(self.tick(token, 5)["seat"])
         self.assertEqual(self.tick(token, 6)["seat"], 1)
         self.assertEqual(self.read.call_count, 7)
+        self.number_frame.assert_not_called()
         self.assertFalse(self.game()["consent"])
         self.assertEqual(self.game()["status"], "idle")
         self.post("disable", token=token)

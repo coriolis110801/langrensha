@@ -5,6 +5,7 @@ from math import isclose
 import os
 import shutil
 import subprocess
+from time import monotonic
 
 import numpy as np
 from PIL import Image, ImageOps
@@ -134,9 +135,14 @@ class NumberDetector:
     def __init__(self):
         _tesseract()
         self._previous = None
+        self._last_update = None
 
     def update(self, image: Image.Image) -> tuple[int | None, None]:
-        """连续两帧读到同一号码才确认，空帧或异常立即打断。"""
+        """连续两帧同号才确认，空帧、异常或间隔超过 1.5 秒立即打断。"""
+        now = monotonic()
         previous, self._previous = self._previous, None
+        if self._last_update is not None and now - self._last_update > 1.5:
+            previous = None
+        self._last_update = now
         seat = self._previous = read_number(image)
         return (seat if seat == previous else None), None

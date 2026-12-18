@@ -378,6 +378,7 @@
         consentGameId: null
       };
       var epoch = 0;
+      var polling = null;
       var tail = Promise.resolve();
       var seatKey = { "1": 1, "2": 2, "3": 3, "4": 4, "5": 5, "6": 6, "7": 7, "8": 8, "9": 9, "0": 10, "-": 11, "=": 12 };
       var ridSeq = 0;
@@ -546,7 +547,7 @@
           v("warning").textContent = "";
         }
         const state = session;
-        if (!state) return;
+        if (!state || (op === "tick" && state.mode !== "running")) return;
         if (op === "reuse") {
           state.mode = "resuming";
           state.status = "正在继续识别…";
@@ -555,21 +556,32 @@
         paintVision();
         try {
           const fields = op === "tick" ? { seq: ++state.seq } : {};
+          const started = performance.now();
           const data = await visionRequest(op, state, fields);
           if (state !== session) {
             if (data.token) discard({ id: state.id, token: data.token });
             return;
           }
+          let delay = 0;
           if (op === "tick") {
             if (data.seq !== state.seq) throw new Error("帧序号不匹配，请重新开启识别");
             state.status = data.warning ? "识别异常，正在重试…" :
               data.seat == null ? "等待确认发言号码…" : "已识别 " + data.seat + " 号";
             v("warning").textContent = data.warning;
+            // 对比相邻 tick，避免状态请求尚未返回时反复刷新同一座位。
+            if (state.seat !== data.seat) {
+              state.seat = data.seat;
+              if (!app.busy && (polling || game()?.selected_seat !== data.seat)) poll(state);
+            }
+            delay = data.warning ? 1000 : Math.max(0, Math.ceil(250 - (performance.now() - started)));
           } else {
-            Object.assign(state, { mode: "running", token: data.token, seq: 0, status: "等待确认发言号码…" });
+            Object.assign(state, { mode: "running", token: data.token, seq: 0,
+              seat: game().selected_seat, status: "等待确认发言号码…" });
             v("warning").textContent = "";
           }
-          nextFrame = setTimeout(() => recognize("tick"), op === "tick" ? 350 : 0);
+          nextFrame = setTimeout(() => {
+            if (state === session) recognize("tick");
+          }, delay);
         } catch (error) {
           if (state !== session) return;
           const message = error instanceof TypeError ? "网络异常，请重新开启识别" : error.message;
@@ -612,12 +624,13 @@
         });
       }
 
-      function poll() {
+      function poll(origin) {
         var ticket = ++epoch;
+        const current = () => ticket === epoch && (!origin || origin === session);
         var url = app.viewId == null ? "/notes/state/" : "/notes/state/?game_id=" + app.viewId;
-        return fetch(url, { credentials: "same-origin", headers: { "Accept": "application/json" } }).then(function (response) {
+        const request = fetch(url, { credentials: "same-origin", headers: { "Accept": "application/json" } }).then(function (response) {
           return response.json().catch(function () { return null; }).then(function (data) {
-            if (ticket !== epoch) return;
+            if (!current()) return;
             if (!response.ok || !data || data.ok !== true) {
               fail((data && data.error) || "无法读取对局");
               return;
@@ -633,9 +646,13 @@
             paint();
           });
         }).catch(function () {
-          if (ticket !== epoch) return;
+          if (!current()) return;
           fail("网络异常，请稍后重试");
+        }).finally(function () {
+          if (polling === request) polling = null;
         });
+        polling = request;
+        return request;
       }
 
       function setDisabled(id, disabled) {
@@ -1174,10 +1191,10 @@
       document.addEventListener("keydown", onKey);
       window.setInterval(tick, 250);
       function loop() {
-        poll().then(function () { window.setTimeout(loop, 1000); }, function () { window.setTimeout(loop, 1000); });
+        (polling || poll()).then(function () { window.setTimeout(loop, 1000); }, function () { window.setTimeout(loop, 1000); });
       }
       document.addEventListener("visibilitychange", function () {
-        if (!document.hidden) poll();
+        if (!document.hidden && !polling) poll();
       });
       paint();
       loop();
