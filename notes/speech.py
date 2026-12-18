@@ -3,6 +3,30 @@
 import re
 
 _CHECK = re.compile(r"((?:预言家|昨晚|昨夜|昨天晚上|首夜)的?)(?:演员|艳人|演人|言人|燕人)(?=结果)")
+
+# 不在整句替换读音或数字。左边只认起句、口头衔接和查验用语，避开「发言」「遗言」及人名。
+_LEAD = re.compile(r"(?:^|[，。！？、,.!?：:；;\n我你他她说嗨啊嗯呃就才先再去要想会能别不没查]"
+                   r"|昨晚|昨夜|首夜|第一晚|第一夜|昨天晚上|预言家|魔镜少女)[ \t]{0,3}$")
+_SEATS = {word: str(i) for i, word in enumerate([*"一二三四五六七八九十", "十一", "十二"], 1)}
+_FOUR = {"思", "斯"}
+_CHECK_SEAT = re.compile(
+    r"(?P<verb>[验燕艳雁演言])(?P<gap>了?[ \t]{0,3})(?P<seat>十[一二]?|[一二三四五六七八九思斯]|1[012]|[1-9]|１[０１２]|[１-９])"
+    r"(?=[ \t]{0,3}(?:号(?:玩家|牌)?)?[ \t]{0,3}[，,]?[ \t]{0,3}(?:结果|身份)?(?:(?:不是|是|为|出)(?:一?[个张])?)?"
+    r"(?:平民(?!百姓|演员)|村民|民牌|好人|坏人|金水|查杀|神职|魔镜少女|女巫|猎人|守卫|预言家|奇迹商人"
+    r"|普通狼人|觉醒隐狼|狼人(?!杀)|狼王|狼牌|狼(?=$|[啊吧呀了的，。！？,.!?\s])))"
+)
+
+
+def _correct_check(match):
+    seat = match["seat"]
+    if match["verb"] == "验" and seat not in _FOUR:
+        return match.group()  # 正确的中文或数字座号保留原写法
+    if not _LEAD.search(match.string, max(0, match.start() - 7), match.start()):
+        return match.group()
+    number = "4" if seat in _FOUR else _SEATS.get(seat, seat)
+    return "验" + match["gap"] + number
+
+
 _GAME = re.compile(r"号|这张牌|上警|警上|警下|预言家|女巫|金水|银水|查杀|狼队|狼人|发言|验了|底牌")
 # 左右十字内另须出现对局线索。常见词再用邻近搭配限制。
 _TERMS = {
@@ -32,4 +56,4 @@ def correct_speech(text):
         nearby = text[max(0, match.start() - 10):match.end() + 10]
         return match.lastgroup if _GAME.search(nearby) else match.group()
 
-    return _ALIASES.sub(replace, text)
+    return _CHECK_SEAT.sub(_correct_check, _ALIASES.sub(replace, text))
