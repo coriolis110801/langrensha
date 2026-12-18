@@ -14,3 +14,7 @@
 ## Lead 审核
 mini-RFC 通过。现在执行实现和自测，按上述实现范围修改，更新报告并提交。不要重复前期调研，精简实现，集中批量写文件和验证，不等其他人。
 只需匹配 MuMuEmulator 自身（pbid 或 NSRunningApplication 精确匹配，ppid 是进程ID）。固定 capture/build.sh → capture/build/Capture.app/Contents/MacOS/Capture probe|selftest|run；回调做有界缓冲，避免阻塞。请直接实现，不做额外研究。
+
+## 返工意见
+第一轮：initMonoMixdownOfProcesses: 接受 Core Audio 进程 AudioObjectID，非 Unix PID。将 start_game 中 pids 改 processObjects 并用 numberWithUnsignedInt:matches[i].obj，删除 find_mumu 末尾 free(objs) 后添加 obj=0 的整个 for，保留前面双来源匹配。文档和报告改正。build、probe、selftest 验证。勿真实采集。
+模型及强度不变。仅处理上述问题，直接按指定修改、自测、更新报告并提交。不要重新调研。
