@@ -10,3 +10,6 @@
 当前只写 ≤1 页 docs/42-review.md mini-RFC 和 reports/42-review.md，审核通过再实现。后续实现范围：asr/、notes/、docs/42-review.md、reports/42-review.md、docs/42-review.md、reports/42-review.md。只改所列文件。
 ## 边界与完成
 仅本工作区，必读相关已有代码和说明，禁操作游戏、真实采集、录音、保存画面、写真实笔记、改密钥或 .env、推送、删除分支。禁网络或真实模型调用（Lead单独验收），测试限虚构数据、模拟帧和临时数据库，Python /Users/zhenyuli/workspace/github.com/coriolis110801/狼人杀/.venv/bin/python。不再派发。蓝图不清将缺项标 blocked 上报，勿猜测。报告 reports/42-review.md 写改动、命令验证、限制、模型 ID。提交允许文件 git add 和 git commit，勿 push。
+
+## Lead 审核意见
+批准 mini-RFC，尤其注意声段就绪后再供 M4，状态页不反复携带音频，旧版页面不能触发音频发送。SSH BatchMode 严格验钥，避免在异常输出泄露文本或凭据。提供独立测试入口供 Lead 用合成样音调传输函数。尽快实现。
