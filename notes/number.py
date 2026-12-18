@@ -1,4 +1,4 @@
-"""在内存中从竖屏普通或警上发言标签读取座号。"""
+"""在内存中从竖屏普通、警上或出局发言标签读取座号。"""
 
 from io import BytesIO
 from math import isclose
@@ -16,13 +16,21 @@ _GLYPHS = (
     (107, 47, "000044580000718e8e8e8e7500808080800c00606060600c20a3555599201cb08080a41c"),
     (162, 43, "000054400000ae71a79a71aeb600604900b6db80b0a480db280060490028000054400000"),
 )
-# 「警上」占 106 像素，后续「发言中」沿用原字形。
+# 「警上」和「出局」都占 106 像素，后续「发言中」沿用原字形。
+_SHIFTED_SUFFIX = tuple((offset + 106, width, sample) for offset, width, sample in _GLYPHS[1:])
 _ELECTION_GLYPHS = (
     _GLYPHS[0],
     (53, 48, "688c90588860a38a836e9544485888685874489f9f9f9f5c008e8e8e8e1c009440407c38"),
     (107, 47, "00007b1c0000000092200000000092ab9f50000092200000000092200000808080808080"),
-    *((offset + 106, width, sample) for offset, width, sample in _GLYPHS[1:]),
+    *_SHIFTED_SUFFIX,
 )
+_ELIMINATION_GLYPHS = (
+    _GLYPHS[0],
+    (56, 42, "370e405f00449224496d00b680a8bbc89f9fa400496d0089df1c5d7d1cbe8080808080c4"),
+    (106, 46, "288d8080805040ae7171718040b66c60606058697060299795309c526d8e581250206d83"),
+    *_SHIFTED_SUFFIX,
+)
+_LABELS = (_GLYPHS, _ELECTION_GLYPHS, _ELIMINATION_GLYPHS)
 
 
 def _matches(mask, edges, i, glyphs):
@@ -48,7 +56,7 @@ def _digits(mask):
         x, end = edges[i]
         return 12 <= end - x <= 19 and mask[:, x:end].sum(0).max() >= 42
 
-    # i 指向右括号。只接受「【N号】发言中」和「【N号】警上发言中」。
+    # i 指向右括号。普通、警上、出局分别按完整标签核验。
     found = None
     for i in range(3, len(edges) - 3):
         if not bracket(i):
@@ -62,7 +70,7 @@ def _digits(mask):
             if any(not 8 <= end - x <= 29 or mask[:, x:end].any(1).sum() < 26
                    for x, end in spans):
                 continue
-            if not any(_matches(mask, edges, i, glyphs) for glyphs in (_GLYPHS, _ELECTION_GLYPHS)):
+            if not any(_matches(mask, edges, i, glyphs) for glyphs in _LABELS):
                 continue
             if found is not None:
                 return None

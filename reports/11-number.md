@@ -44,3 +44,29 @@ git diff --cached --check
 ```
 
 本机 Tesseract 验证两个位置、四种尺寸、每种标签 1–12 号，普通和警上结果逐项一致，合计正确 186 帧、拒识 6 帧、错号 0 帧。基准位置全对。左移 53 像素后，两种标签在 720×1280 都读空 9、11 号，在 1080×1920 都读空 9 号。保留拒识策略。主代理反馈实测警上 1、2 号通过。
+
+## 返工 2 · 出局发言
+
+Codex 原生子代理在 `agent/11-last` 完成。任务指定 `gpt-6.3-astra`、`xhigh`，当前会话没有独立回显实际模型 ID 和强度。
+
+按右括号起点的相对位置逐字核验「出」「局」，复用警上发言后移 106 像素的「发言中」。保持原有阈值、数字识别和连续两帧确认规则。补充 README、模块说明及独立手绘用例，覆盖右括号在 500 像素的 3 号、平移、缩放、双位数、缺字和「警局」「出上」混拼拒识。
+
+11 项单测和 3 项现有接口测试通过。接口测试使用临时库和模拟取帧，覆盖普通、警上及手动接管。以下另用本机 Tesseract 对 1–12 号出局标签逐帧核验，两个位置、四种尺寸共 96 帧均正确。
+
+```sh
+PYTHON=/Users/zhenyuli/workspace/github.com/coriolis110801/狼人杀/.venv/bin/python
+"$PYTHON" -B -m unittest notes.test_number notes.test_number_flow -v
+PATH=/usr/bin "$PYTHON" -B - <<'PY'
+from notes.number import read_number
+from notes.test_number import _frame
+for shift in (0, -68):
+    for size in ((1440,2560),(720,1280),(1080,1920),(2160,3840)):
+        results = [read_number(_frame(str(i), shift, elimination=True).resize(size))
+                   for i in range(1,13)]
+        print(shift, size, results, flush=True)
+        assert all(n in (i, None) for i, n in enumerate(results, 1))
+PY
+git diff --cached --check
+```
+
+验证仅用内存合成图，未连接设备或操作游戏，未录音、存图、写真实笔记或推送。主代理反馈真机出局发言 3、7 号均正确。其他布局、遮挡或低分辨率仍可能造成漏识或误识。

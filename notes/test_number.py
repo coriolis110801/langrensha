@@ -12,7 +12,7 @@ from PIL import Image, ImageDraw, ImageFont
 from notes.number import NumberDetector, read_number
 
 
-def _frame(text="8", shift=0, color="white", election=False):
+def _frame(text="8", shift=0, color="white", election=False, elimination=False):
     image = Image.new("RGB", (1440, 2560), "#182034")
     draw = ImageDraw.Draw(image)
     x = 465 - 15 * (len(text) - 1) + shift
@@ -57,6 +57,20 @@ def _frame(text="8", shift=0, color="white", election=False):
         line(start, (21, 1), (21, 46), width=5)
         line(start, (21, 19), (43, 19), width=5)
         line(start, (0, 46), (46, 46))
+    elif elimination:
+        # 出
+        start = right + 56
+        line(start, (21, 1), (21, 44), width=5)
+        line(start, (5, 5), (5, 21), (37, 21), (37, 5), width=5)
+        line(start, (2, 28), (2, 44), (39, 44), (39, 48), width=5)
+        line(start, (39, 28), (39, 44), width=5)
+        # 局
+        start = right + 106
+        line(start, (8, 3), (40, 3), (40, 14), (8, 14))
+        line(start, (8, 3), (8, 26), (6, 37), (1, 46))
+        line(start, (8, 22), (43, 22), (42, 44), (40, 47), (33, 47))
+        line(start, (15, 44), (15, 29), (32, 29), (32, 41), (15, 41))
+    if election or elimination:
         right += 106
     start = right + 53
     line(start, (11, 3), (6, 13), (47, 13))
@@ -132,6 +146,32 @@ class NumberTests(unittest.TestCase):
                 damaged = frame.copy()
                 damaged.paste(frame.crop((x + 106, 1536, end + 106, 1586)), (x, 1536))
                 self.assertIsNone(read_number(damaged))
+        self.run.assert_not_called()
+
+    def test_elimination_requires_two_frames_and_scales(self):
+        detector = NumberDetector()
+        self.run.return_value.stdout = b"3"
+        self.assertEqual(detector.update(_frame("3", -68, elimination=True)), (None, None))
+        self.assertEqual(detector.update(_frame("3", -53, elimination=True)), (3, None))
+        self.run.return_value.stdout = b"12"
+        for size in ((720, 1280), (1080, 1920), (2160, 3840)):
+            with self.subTest(size=size):
+                self.assertEqual(read_number(_frame("12", elimination=True).resize(size)), 12)
+
+    def test_elimination_rejects_missing_glyphs_and_mixed_prefixes(self):
+        frame = _frame("3", -68, elimination=True)
+        for x, end in [(556, 598), (606, 652), (659, 707), (713, 760), (768, 811)]:
+            with self.subTest(x=x):
+                damaged = frame.copy()
+                damaged.paste("black", (x, 1536, end, 1586))
+                self.assertIsNone(read_number(damaged))
+        # 「警局」「出上」各含两个已知字，不能混拼为合法标签。
+        election = _frame("3", -68, election=True)
+        for box in ((553, 1536, 601, 1586), (606, 1536, 654, 1586)):
+            with self.subTest(box=box):
+                mixed = frame.copy()
+                mixed.paste(election.crop(box), box)
+                self.assertIsNone(read_number(mixed))
         self.run.assert_not_called()
 
     def test_digit_count_range_and_strict_output(self):
