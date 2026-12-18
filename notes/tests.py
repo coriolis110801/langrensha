@@ -1,11 +1,17 @@
 """临时库测试。不启动真实 Capture，不写 db.sqlite3。"""
 
+import json
 import os
+import shutil
+import socket
 import stat
 import sqlite3
+import subprocess
+import sys
 import tempfile
 import time
 import unittest
+import urllib.request
 from pathlib import Path
 
 _BOOT = tempfile.mkdtemp(prefix="notes-boot-")
@@ -29,9 +35,8 @@ from asr.engine import MODEL_NAME
 from notes import capture, db
 
 ROOT = Path(__file__).resolve().parents[1]
-MODEL = Path(
-    "/Users/zhenyuli/workspace/github.com/coriolis110801/狼人杀/.models"
-) / MODEL_NAME
+_ORIG_MODEL_DIR = os.environ.get("NOTES_MODEL_DIR")
+MODEL = Path(_ORIG_MODEL_DIR) if _ORIG_MODEL_DIR else ROOT / ".models" / MODEL_NAME
 
 EXIT_SCRIPT = """#!/bin/sh
 echo diagnostic-token >&2
@@ -87,6 +92,10 @@ class NotesTest(unittest.TestCase):
     def tearDown(self):
         capture.shutdown_for_tests()
         capture.CAPTURE_BIN = self._bin
+        if _ORIG_MODEL_DIR is None:
+            os.environ.pop("NOTES_MODEL_DIR", None)
+        else:
+            os.environ["NOTES_MODEL_DIR"] = _ORIG_MODEL_DIR
         db.reset()
         self.tmp.cleanup()
         self.assertFalse((ROOT / "db.sqlite3").exists())
@@ -231,6 +240,10 @@ class NotesTest(unittest.TestCase):
         self.assertEqual(response.status_code, 400, body)
         self.assertEqual(self.peek(gid)["status"], "idle")
         self.assertEqual(self.peek(gid)["error"], "")
+        response, body = self.act("start", game_id=gid, consent=True)
+        self.assertEqual(response.status_code, 400, body)
+        self.assertIn("座位", body["error"])
+        self.assertEqual(self.peek(gid)["status"], "idle")
         response, body = self.act("select", game_id=gid, seat=9)
         self.assertEqual(response.status_code, 200, body)
         response, body = self.act("start", game_id=gid)
@@ -354,6 +367,8 @@ class NotesTest(unittest.TestCase):
             self.assertEqual(db.db_path(), ROOT / ".notes" / "history.sqlite3")
         finally:
             os.environ["NOTES_DB"] = old
+        self.assertIsNone(os.environ.get("NOTES_MODEL_DIR"))
+        self.assertEqual(capture.model_dir(), ROOT / ".models" / MODEL_NAME)
         os.environ["NOTES_MODEL_DIR"] = str(MODEL)
         try:
             self.assertEqual(capture.model_dir(), MODEL)
@@ -415,16 +430,10 @@ class NotesTest(unittest.TestCase):
             [("game", 5), ("mic", 4)],
         )
         response, body = self.act("select", game_id=gid, seat=None)
-        self.assertEqual(response.status_code, 200, body)
-        capture.publish(
-            capture.current(),
-            [{"source": "game", "text": "混写", "final": True, "start_ms": 1, "end_ms": 2}],
-        )
-        self.assertNotIn("混写", self.state(gid)["segments"].__repr__())
-        opened = [item for item in self.state(gid)["segments"] if item["end_ms"] is None]
-        self.assertEqual([item["channel"] for item in opened], ["mic"])
-        response, body = self.act("select", game_id=gid, seat=5)
-        self.assertEqual(response.status_code, 200, body)
+        self.assertEqual(response.status_code, 400, body)
+        self.assertIn("暂停", body["error"])
+        self.assertEqual(self.peek(gid)["status"], "live")
+        self.assertEqual(self.peek(gid)["selected_seat"], 5)
         self.state(gid)
         time.sleep(0.3)
         self.assertEqual(self.peek(gid)["status"], "live")
@@ -435,12 +444,27 @@ class NotesTest(unittest.TestCase):
         self.assertEqual(paused["error"], capture.IDLE_ERROR)
         self.wait_marker(marker)
         marker.unlink()
+        response, body = self.act("select", game_id=gid, seat=None)
+        self.assertEqual(response.status_code, 200, body)
+        self.assertIsNone(self.peek(gid)["selected_seat"])
+        with db.lock:
+            db.append_final(db.connect(), gid, "game", "混写")
+        self.assertNotIn("混写", repr(self.state(gid)["segments"]))
+        response, body = self.act("resume", game_id=gid, consent=True)
+        self.assertEqual(response.status_code, 400, body)
+        self.assertIn("座位", body["error"])
+        self.act("select", game_id=gid, seat=5)
+        response, body = self.act("resume", game_id=gid, consent=True)
+        self.assertEqual(response.status_code, 200, body)
+        self.assertEqual(self.peek(gid)["status"], "live")
         response, body = self.act("next_round", game_id=gid)
         self.assertEqual(response.status_code, 200, body)
         stepped = self.peek(gid)
         self.assertEqual(stepped["status"], "paused")
         self.assertIsNone(stepped["selected_seat"])
         self.assertEqual(stepped["round"], 2)
+        self.wait_marker(marker)
+        marker.unlink()
         response, body = self.act("resume", game_id=gid, consent=True)
         self.assertEqual(response.status_code, 400, body)
         self.assertIn("座位", body["error"])
@@ -464,21 +488,34 @@ class NotesTest(unittest.TestCase):
         gid = body["game_id"]
         response, body = self.act("start_demo", game_id=gid, consent=True)
         self.assertEqual(response.status_code, 200, body)
+        self.assertEqual(self.peek(gid)["status"], "live")
         self.assertEqual(self.peek(gid)["selected_seat"], 1)
         self.assertEqual(self.peek(gid)["mode"], "demo")
+        response, body = self.act("select", game_id=gid, seat=None)
+        self.assertEqual(response.status_code, 400, body)
+        self.assertIn("暂停", body["error"])
+        time.sleep(0.2)
+        t_pause = time.monotonic()
         response, body = self.act("pause", game_id=gid)
         self.assertEqual(response.status_code, 200, body)
+        self.assertLess(time.monotonic() - t_pause, 1.5)
         self.assertEqual(self.peek(gid)["status"], "paused")
         self.assertEqual(self.peek(gid)["selected_seat"], 1)
         response, body = self.act("resume", game_id=gid, consent=True)
         self.assertEqual(response.status_code, 400, body)
         response, body = self.act("start", game_id=gid, consent=True)
         self.assertEqual(response.status_code, 400, body)
+        self.act("select", game_id=gid, seat=None)
+        self.assertIsNone(self.peek(gid)["selected_seat"])
         self.act("select", game_id=gid, seat=6)
         response, body = self.act("start_demo", game_id=gid, consent=True)
         self.assertEqual(response.status_code, 200, body)
         self.assertEqual(self.peek(gid)["selected_seat"], 6)
-        done = self.wait_status(gid, "paused")
+        t0 = time.monotonic()
+        done = self.wait_status(gid, "paused", timeout=15)
+        elapsed = time.monotonic() - t0
+        self.assertGreaterEqual(elapsed, 5.2)
+        self.assertLessEqual(elapsed, 6.8)
         self.assertTrue(done["demo"])
         self.assertEqual(done["interim"], {"mic": "", "game": ""})
         mic = [item for item in done["segments"] if item["channel"] == "mic" and "感兴趣" in item["text"]]
@@ -533,7 +570,125 @@ class NotesTest(unittest.TestCase):
         self.assertEqual(body["error"], "模型目录不存在")
         self.assertEqual(self.peek(missing)["status"], "idle")
 
-    def wait_status(self, game_id, status, timeout=10):
+    def test_ui_guards_and_launcher_command(self):
+        page = self.client.get("/notes/")
+        self.assertEqual(page.status_code, 200)
+        html = page.content.decode("utf-8")
+        self.assertIn("样音不播出", html)
+        self.assertIn("resetConsent", html)
+        self.assertIn("采集中请先暂停再清空发言人", html)
+        self.assertNotIn("http://", html)
+        self.assertNotIn("https://", html)
+
+        launcher = ROOT / "启动发言笔记.command"
+        self.assertTrue(launcher.is_file())
+        self.assertTrue(os.access(launcher, os.X_OK))
+
+        probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            in_use = probe.connect_ex(("127.0.0.1", 18766)) == 0
+        finally:
+            probe.close()
+        if in_use:
+            self.skipTest("127.0.0.1:18766 already in use")
+
+        work = Path(self.tmp.name) / "work"
+        work.mkdir()
+        venv_root = Path(sys.executable).parent.parent
+        (work / ".venv").symlink_to(venv_root)
+        for name in ("notes", "werewolf_game", "inference", "asr", "scripts", "manage.py"):
+            (work / name).symlink_to(ROOT / name)
+        copied = work / "启动发言笔记.command"
+        shutil.copy2(launcher, copied)
+
+        fake_bin = Path(self.tmp.name) / "bin"
+        fake_bin.mkdir()
+        open_log = Path(self.tmp.name) / "open.log"
+        fake_open = fake_bin / "open"
+        fake_open.write_text(
+            '#!/bin/sh\nprintf "%s\\n" "$1" >> "$NOTES_OPEN_LOG"\n',
+            encoding="utf-8",
+        )
+        fake_open.chmod(0o755)
+
+        srv_dir = Path(self.tmp.name) / "srv"
+        env = os.environ.copy()
+        env["PATH"] = f"{fake_bin}:{env.get('PATH', '')}"
+        env["NOTES_DB"] = str(srv_dir / "history.sqlite3")
+        env["NOTES_OPEN_LOG"] = str(open_log)
+
+        proc = subprocess.Popen(
+            [str(copied)],
+            cwd=work,
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        try:
+            deadline = time.monotonic() + 15
+            while time.monotonic() < deadline:
+                if open_log.exists() and open_log.read_text(encoding="utf-8").strip():
+                    break
+                if proc.poll() is not None:
+                    out, err = proc.communicate()
+                    self.fail(f"launcher exited early ({proc.returncode}): {out}\n{err}")
+                time.sleep(0.1)
+            self.assertTrue(open_log.exists())
+            lines = open_log.read_text(encoding="utf-8").splitlines()
+            self.assertEqual(lines, ["http://127.0.0.1:18766/notes/"])
+
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            with opener.open("http://127.0.0.1:18766/notes/", timeout=2) as resp:
+                self.assertEqual(resp.status, 200)
+                self.assertIn("样音不播出", resp.read().decode("utf-8"))
+            with opener.open("http://127.0.0.1:18766/notes/state/", timeout=2) as resp:
+                self.assertEqual(resp.status, 200)
+                data = json.loads(resp.read().decode("utf-8"))
+                self.assertTrue(data["ok"])
+                self.assertIsNone(data["game"])
+                self.assertEqual(data["games"], [])
+
+            self.assertEqual(srv_dir.stat().st_mode & 0o077, 0)
+            self.assertEqual((srv_dir / "history.sqlite3").stat().st_mode & 0o077, 0)
+            self.assertFalse((work / "db.sqlite3").exists())
+            self.assertFalse((ROOT / "db.sqlite3").exists())
+
+            children = subprocess.run(
+                ["pgrep", "-P", str(proc.pid)],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(children.stdout.strip(), "")
+
+            again = subprocess.run(
+                [str(copied)],
+                cwd=work,
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=10,
+                check=False,
+            )
+            self.assertEqual(again.returncode, 0, again.stderr)
+            self.assertEqual(
+                open_log.read_text(encoding="utf-8").splitlines(),
+                ["http://127.0.0.1:18766/notes/", "http://127.0.0.1:18766/notes/"],
+            )
+        finally:
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait(timeout=5)
+            for pipe in (proc.stdout, proc.stderr):
+                if pipe is not None:
+                    pipe.close()
+
+    def wait_status(self, game_id, status, timeout=15):
         deadline = time.time() + timeout
         last = None
         while time.time() < deadline:

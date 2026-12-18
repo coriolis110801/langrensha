@@ -38,6 +38,43 @@ python manage.py runserver
 
 4. 访问 http://127.0.0.1:8000
 
+## 发言笔记（本机语音转写与复盘）
+
+### 启动方式
+
+直接双击项目根目录的 `启动发言笔记.command`（或在终端执行 `./启动发言笔记.command`）：
+- 使用项目 `.venv/bin/python`，以 `umask 077` 在 `127.0.0.1:18766` 启动单进程服务（无自动重载）。
+- 启动就绪后自动打开 `http://127.0.0.1:18766/notes/`；若服务已在运行，仅打开网页，不重复启动。
+- 启动后**绝不主动采集**；演示模式仅喂入内置样音做识别（样音不播出声音），现场采集须先选定我的座位与当前发言人并勾选同意；采集中如需清空发言人请先暂停。
+
+### 新装环境准备（仅新机器需要）
+
+1. 使用 Python 3.11 创建项目虚拟环境并安装依赖：
+```bash
+python3.11 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt -r requirements-asr.txt
+```
+
+2. 编译本机音频采集组件（macOS arm64）：
+```bash
+./capture/build.sh
+```
+
+3. 下载中文流式识别模型、校验 SHA256 并解压到 `.models`：
+```bash
+mkdir -p .models
+curl -fL -o .models/sherpa-onnx-streaming-zipformer-small-ctc-zh-int8-2025-04-01.tar.bz2 \
+  https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-streaming-zipformer-small-ctc-zh-int8-2025-04-01.tar.bz2
+echo "b3b309f7ce4a737195fcc6963ea19b0653a7d3401580af5ae0d3e284cbb71f0b  .models/sherpa-onnx-streaming-zipformer-small-ctc-zh-int8-2025-04-01.tar.bz2" | shasum -a 256 -c -
+tar -xjf .models/sherpa-onnx-streaming-zipformer-small-ctc-zh-int8-2025-04-01.tar.bz2 -C .models
+```
+默认读取 `.models/sherpa-onnx-streaming-zipformer-small-ctc-zh-int8-2025-04-01`，也可用环境变量 `NOTES_MODEL_DIR` 指定其他模型目录、`NOTES_DB` 指定笔记库路径。
+
+4. 运行测试：
+```bash
+.venv/bin/python -m unittest asr.test_engine notes.tests -v
+```
+
 ## 使用说明
 
 ### 1. 添加玩家

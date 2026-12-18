@@ -17,6 +17,7 @@ ROOT = db.ROOT
 IDLE_SECONDS = 60
 FLUSH_TIMEOUT = 20
 STOP_TIMEOUT = 1.5
+FRAME_SECONDS = 0.02
 IDLE_ERROR = "超过60秒无状态查询，已暂停"
 CAPTURE_BIN = ROOT / "capture" / "build" / "Capture.app" / "Contents" / "MacOS" / "Capture"
 
@@ -31,6 +32,7 @@ class Session:
         self.stop = threading.Event()
         self.run = threading.Event()
         self.ready = threading.Event()
+        self.done = threading.Event()
         self.commands = queue.Queue()
         self.hold = False
         self.cancel = False
@@ -112,10 +114,20 @@ def abort(session):
         clear_if(session.game_id)
 
 
+def _wait_event(session, event, timeout):
+    deadline = time.monotonic() + timeout
+    while not event.is_set() and not session.done.is_set():
+        rem = deadline - time.monotonic()
+        if rem <= 0:
+            return False
+        event.wait(min(rem, 0.05))
+    return True
+
+
 def wait_flush(session, timeout):
     event = threading.Event()
     session.commands.put(("flush", event))
-    return event.wait(timeout)
+    return _wait_event(session, event, timeout)
 
 
 def release_game(game_id, timeout):
@@ -126,11 +138,11 @@ def release_game(game_id, timeout):
 
 
 def release_session(session, timeout):
-    session.stop.set()
-    close_stdin(session)
     event = threading.Event()
     session.commands.put(("stop", event))
-    event.wait(timeout)
+    session.stop.set()
+    close_stdin(session)
+    _wait_event(session, event, timeout)
     _release_proc(session)
     if session.thread is not None and session.thread is not threading.current_thread():
         session.thread.join(timeout)
@@ -217,6 +229,7 @@ def _thread_main(session):
     finally:
         _release_waiters(session)
         _release_proc(session)
+        session.done.set()
 
 
 def _prepare(session):
@@ -238,8 +251,8 @@ def _prepare(session):
         session.io_q = queue.Queue()
         threading.Thread(target=_read_stdout, args=(session,), daemon=True).start()
         threading.Thread(target=_read_stderr, args=(session,), daemon=True).start()
-        # 冷启动的失败进程可能超过 0.2 秒才退出，探测窗口内一旦退出就按退出码失败。
-        deadline = time.monotonic() + 1.0
+        # 冷启动的失败进程可能超过 1 秒才退出，探测窗口内一旦退出就按退出码失败。
+        deadline = time.monotonic() + 2.0
         code = None
         while time.monotonic() < deadline:
             code = session.proc.poll()
@@ -278,6 +291,12 @@ def _prepare(session):
         session.error = "采集启动失败"
         _release_proc(session)
         return
+    if session.mode == "live" and session.proc is not None:
+        code = session.proc.poll()
+        if code is not None:
+            session.error = _exit_error(code)
+            _release_proc(session)
+            return
     if session.cancel or session.stop.is_set():
         session.error = session.error or "已取消"
         _release_proc(session)
@@ -347,12 +366,16 @@ def _demo_loop(session):
     total = max(len(mic), len(game))
     index = 0
     phase = "mic"
+    next_tick = None
     while index < total:
         if _service_commands(session):
             return
         if session.hold:
+            next_tick = None
             time.sleep(0.01)
             continue
+        if next_tick is None:
+            next_tick = time.monotonic()
         if phase == "mic":
             if index < len(mic):
                 _feed_pcm(session, "mic", index * 20, mic[index])
@@ -362,6 +385,14 @@ def _demo_loop(session):
             _feed_pcm(session, "game", index * 20, game[index])
         index += 1
         phase = "mic"
+        next_tick += FRAME_SECONDS
+        remaining = next_tick - time.monotonic()
+        if remaining > 0:
+            if session.stop.wait(remaining):
+                _service_commands(session)
+                return
+        elif remaining < -0.2:
+            next_tick = time.monotonic()
     if _service_commands(session):
         return
     _complete(session, "")

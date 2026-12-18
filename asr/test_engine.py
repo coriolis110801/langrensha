@@ -1,5 +1,6 @@
 import base64
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -12,9 +13,7 @@ import numpy as np
 from asr.engine import MODEL_NAME, Engine
 
 ROOT = Path(__file__).resolve().parents[1]
-MODEL = Path(
-    "/Users/zhenyuli/workspace/github.com/coriolis110801/狼人杀/.models"
-) / MODEL_NAME
+MODEL = Path(os.environ.get("NOTES_MODEL_DIR") or (ROOT / ".models" / MODEL_NAME))
 SILENCE = base64.b64encode(bytes(640)).decode("ascii")
 
 
@@ -53,6 +52,12 @@ def silence(source, ts):
 
 
 class EngineTest(unittest.TestCase):
+    def require_model(self):
+        if not MODEL.is_dir():
+            if not os.environ.get("NOTES_MODEL_DIR"):
+                self.skipTest("model missing")
+            self.fail(f"NOTES_MODEL_DIR missing: {MODEL}")
+
     def assert_event(self, event, source):
         self.assertEqual(
             list(event), ["source", "start_ms", "end_ms", "text", "final"]
@@ -89,6 +94,7 @@ class EngineTest(unittest.TestCase):
                 Engine(named)
 
     def test_bad_frames_do_not_move_clock(self):
+        self.require_model()
         engine = Engine(MODEL)
         self.assertEqual(engine.flush(), [])
         engine.feed(silence("mic", 0))
@@ -127,6 +133,7 @@ class EngineTest(unittest.TestCase):
         engine.feed(silence("mic", 40))
 
     def test_dual_streams_flush_and_continue(self):
+        self.require_model()
         engine = Engine(MODEL)
         mic = frames_of(read_pcm("0.wav"), "mic", 1_700_000_000_000)
         game = frames_of(read_pcm("1.wav"), "game", 1_800_000_000_000)
@@ -182,6 +189,7 @@ class EngineTest(unittest.TestCase):
         self.assertTrue(all(event["start_ms"] == base for event in again))
 
     def test_silence_endpoint_then_new_segment(self):
+        self.require_model()
         pcm = read_pcm("0.wav")
         engine = Engine(MODEL)
         t0 = 5_000_000_000_000
@@ -228,6 +236,7 @@ class EngineTest(unittest.TestCase):
         self.assertTrue(all(event["start_ms"] == rest_t for event in later))
 
     def test_twenty_seconds_keeps_tail_without_padding_time(self):
+        self.require_model()
         tail = read_pcm("1.wav")
         if len(tail) % 320:
             tail = np.concatenate(
@@ -262,6 +271,7 @@ class EngineTest(unittest.TestCase):
         self.assertEqual(finals[0]["end_ms"], 20_000 + 100 * 20)
 
     def test_cli(self):
+        self.require_model()
         frames = frames_of(read_pcm("1.wav"), "mic", 1_700_000_000_000)
         body = "".join(json.dumps(frame, ensure_ascii=False) + "\n" for frame in frames)
         done = self.run_cli(body, [str(MODEL)])

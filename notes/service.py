@@ -100,6 +100,8 @@ def _op_select(payload, request_id, op, digest):
             raise db.ApiError("无此局", 404)
         if game["status"] == "stopped":
             raise db.ApiError("当前状态不能执行")
+        if game["status"] == "live" and seat is None:
+            raise db.ApiError("采集中请先暂停再清空发言人")
         if game["status"] == "live" and seat != game["selected_seat"]:
             session = capture.current()
             if session is not None and session.game_id != game_id:
@@ -116,6 +118,8 @@ def _op_select(payload, request_id, op, digest):
                 return Outcome(error="无此局", status=404)
             if current["status"] == "stopped":
                 return Outcome(error="当前状态不能执行")
+            if current["status"] == "live" and seat is None:
+                return Outcome(error="采集中请先暂停再清空发言人")
             if current["status"] == "live" and seat != current["selected_seat"]:
                 db.close_open(conn, game_id, db.now_ms())
                 conn.execute(

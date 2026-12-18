@@ -97,6 +97,7 @@
     .meta { margin: 0.55rem 0 0.35rem; color: var(--ink); font-weight: 600; }
     .meta span { display: block; }
     .hint, .keys { margin: 0.35rem 0; color: var(--muted); font-size: 12px; }
+    .hint:empty { display: none; }
     .banner {
       margin: 0.4rem 0;
       padding: 0.35rem 0.45rem;
@@ -270,6 +271,7 @@
           <input id="consent" type="checkbox">
           <span>参与者已同意采集麦克风和游戏声音</span>
         </label>
+        <p id="start-hint" class="hint"></p>
         <button type="button" id="btn-start" class="primary">开始采集</button>
         <button type="button" id="btn-pause" class="act">暂停</button>
         <button type="button" id="btn-resume" class="act">恢复</button>
@@ -277,7 +279,7 @@
         <button type="button" id="btn-round" class="act">下一轮</button>
         <button type="button" id="btn-stop" class="act">结束本局</button>
         <button type="button" id="btn-demo" class="demo-btn">演示新局</button>
-        <p class="hint">演示播放样例，不采集现场，不必勾选同意。</p>
+        <p class="hint">演示使用内置样音识别，样音不播出声音，不采集现场，不必勾选同意。</p>
       </section>
 
       <section>
@@ -357,7 +359,8 @@
         actionError: "",
         historyKey: "",
         timelineKey: "",
-        editorId: null
+        editorId: null,
+        consentGameId: null
       };
       var epoch = 0;
       var tail = Promise.resolve();
@@ -490,6 +493,8 @@
               return;
             }
             app.data = data;
+            var gid = data.game ? data.game.id : null;
+            if (gid !== app.consentGameId) resetConsent(gid);
             if (!app.mySeatTouched && app.mySeatPick == null && data.game) app.mySeatPick = data.game.my_seat;
             paint();
           });
@@ -541,6 +546,11 @@
         paintError();
       }
 
+      function resetConsent(gid) {
+        app.consentGameId = gid == null ? null : gid;
+        document.getElementById("consent").checked = false;
+      }
+
       function paintSeats() {
         var row = game();
         var speaker = row ? row.selected_seat : null;
@@ -556,7 +566,8 @@
           btn.setAttribute("aria-pressed", on ? "true" : "false");
         });
         var clear = document.getElementById("clear-speaker");
-        clear.disabled = !row || row.status === "stopped";
+        clear.disabled = !row || row.status === "stopped" || row.status === "live";
+        clear.title = row && row.status === "live" ? "采集中请先暂停再清空发言人" : "";
         clear.classList.toggle("on", !!(row && row.status !== "stopped" && row.selected_seat == null));
       }
 
@@ -565,14 +576,27 @@
         var status = row ? row.status : "";
         var blocked = row ? liveElsewhere(row.id) : anyLive();
         var idleLive = !!row && status === "idle" && (row.mode == null || row.mode === "live");
-        setDisabled("btn-new", app.busy || anyLive());
-        setDisabled("btn-start", app.busy || !idleLive || blocked);
+        var hasMine = app.mySeatPick != null;
+        var hasSeat = !!(row && row.selected_seat != null);
+        var hasConsent = document.getElementById("consent").checked;
+        var demoRow = isDemo(row);
+        setDisabled("btn-new", app.busy || anyLive() || !hasMine);
+        setDisabled("btn-start", app.busy || !idleLive || blocked || !hasSeat || !hasConsent);
         setDisabled("btn-pause", app.busy || status !== "live");
-        setDisabled("btn-resume", app.busy || status !== "paused" || blocked);
+        setDisabled("btn-resume", app.busy || status !== "paused" || blocked || (!demoRow && (!hasSeat || !hasConsent)));
         setDisabled("btn-day", app.busy || !row || status === "stopped");
         setDisabled("btn-round", app.busy || !row || status === "stopped");
         setDisabled("btn-stop", app.busy || !row || status === "stopped");
-        setDisabled("btn-demo", app.busy || anyLive());
+        setDisabled("btn-demo", app.busy || anyLive() || !hasMine);
+        var hint = "";
+        if (!hasMine && !anyLive()) {
+          hint = "请先选择我的座位，再开局或演示。";
+        } else if ((idleLive || (status === "paused" && !demoRow)) && !blocked) {
+          if (!hasSeat && !hasConsent) hint = "请先选择当前发言人并勾选参与者同意。";
+          else if (!hasSeat) hint = "请先选择当前发言人。";
+          else if (!hasConsent) hint = "请先勾选参与者同意。";
+        }
+        document.getElementById("start-hint").textContent = hint;
         paintSeats();
       }
 
@@ -737,11 +761,15 @@
       function pickSpeaker(seat) {
         var row = game();
         if (!row) {
-          pickMine(seat);
+          if (seat != null) pickMine(seat);
           return;
         }
         if (row.status === "stopped") {
           fail("本局已结束，不能切换发言人");
+          return;
+        }
+        if (seat == null && row.status === "live") {
+          fail("采集中请先暂停再清空发言人");
           return;
         }
         run(function () {
@@ -761,6 +789,7 @@
         return act("new_game", { my_seat: app.mySeatPick }).then(function (created) {
           if (!created) return poll();
           app.viewId = created.game_id;
+          resetConsent(created.game_id);
           app.historyKey = "";
           app.timelineKey = "";
           return poll();
@@ -855,6 +884,7 @@
         return act("new_game", { my_seat: app.mySeatPick }).then(function (created) {
           if (!created) return poll();
           app.viewId = created.game_id;
+          resetConsent(created.game_id);
           app.historyKey = "";
           app.timelineKey = "";
           return act("start_demo", { game_id: created.game_id, consent: true }).then(function () { return poll(); });
@@ -934,6 +964,8 @@
         }
         var lower = key.toLowerCase();
         if (lower === "n" || lower === "r") {
+          var active = game();
+          if (!active || active.status === "stopped") return;
           event.preventDefault();
           run(function () { return advance(lower === "n" ? "next_day" : "next_round"); });
         }
@@ -975,8 +1007,12 @@
           return;
         }
         app.viewId = event.target.value === "" ? null : Number(event.target.value);
+        app.actionError = "";
+        resetConsent(app.viewId);
         app.historyKey = "";
         app.timelineKey = "";
+        paintControls();
+        paintError();
         poll();
       });
       document.getElementById("filter").addEventListener("change", function (event) {
