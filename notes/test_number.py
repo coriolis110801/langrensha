@@ -1,0 +1,153 @@
+"""用内存合成标签验证发言号码识别。"""
+
+import subprocess
+import unittest
+from copy import deepcopy
+from io import BytesIO
+from unittest.mock import patch
+import weakref
+
+from PIL import Image, ImageDraw, ImageFont
+
+from notes.number import NumberDetector, read_number
+
+
+def _frame(text="8", shift=0, color="white"):
+    image = Image.new("RGB", (1440, 2560), "#182034")
+    draw = ImageDraw.Draw(image)
+    x = 465 - 15 * (len(text) - 1) + shift
+    y = 1536
+    right = x + 103 + 30 * (len(text) - 1)
+
+    def line(start, *points, width=4):
+        draw.line([(start + u, y + v) for u, v in points], color, width)
+
+    line(x, (15, 1), (2, 1), (2, 48), (15, 48), width=5)
+    line(right, (0, 1), (13, 1), (13, 48), (0, 48), width=5)
+    font = ImageFont.load_default(size=50)
+    for i, digit in enumerate(text):
+        draw.text((x + 33 + 30 * i, y + 24), digit, fill=color, font=font, anchor="mm")
+
+    # 手画「号发言中」，独立于模块内的特征数据。
+    start = right - 51
+    line(start, (7, 14), (7, 3), (37, 3), (37, 14), (7, 14))
+    line(start, (0, 21), (44, 21), width=3)
+    line(start, (12, 22), (9, 29), (35, 29), (33, 43), (29, 46), (19, 46))
+    start = right + 53
+    line(start, (11, 3), (6, 13), (47, 13))
+    line(start, (23, 0), (17, 22), (10, 35), (1, 42))
+    line(start, (33, 1), (38, 7))
+    line(start, (17, 21), (38, 21), (28, 37), (12, 47))
+    line(start, (17, 22), (26, 36), (45, 47))
+    start = right + 107
+    line(start, (20, 1), (25, 7))
+    line(start, (0, 11), (46, 11))
+    line(start, (7, 19), (39, 19))
+    line(start, (7, 27), (39, 27), width=3)
+    line(start, (7, 46), (7, 35), (39, 35), (39, 46), (7, 46))
+    start = right + 162
+    line(start, (2, 33), (2, 11), (40, 11), (40, 33))
+    line(start, (0, 29), (42, 29))
+    line(start, (21, 0), (21, 48))
+    return image
+
+
+class NumberTests(unittest.TestCase):
+    def setUp(self):
+        which = patch("notes.number.shutil.which", return_value="/usr/local/bin/tesseract")
+        self.which = which.start()
+        self.addCleanup(which.stop)
+        run = patch("notes.number.subprocess.run")
+        self.run = run.start()
+        self.addCleanup(run.stop)
+
+    def test_all_seats_translation_and_scale(self):
+        for seat in range(1, 13):
+            with self.subTest(seat=seat):
+                self.run.return_value.stdout = f"{seat}\n".encode()
+                self.assertEqual(read_number(_frame(str(seat), -35 + seat * 7)), seat)
+        for size in ((720, 1280), (1080, 1920), (2160, 3840)):
+            with self.subTest(size=size):
+                self.run.return_value.stdout = b"11\n"
+                self.assertEqual(read_number(_frame("11").resize(size)), 11)
+
+    def test_only_one_complete_label_is_read(self):
+        damaged = [_frame() for _ in range(7)]
+        for frame, (x, end) in zip(damaged, [(465, 481), (485, 509), (517, 562),
+                                            (568, 584), (621, 669), (675, 722), (730, 773)]):
+            # 数字或括号消失，或汉字被宽度正确的白块取代。
+            frame.paste("black" if x in (465, 485, 568) else "white", (x, 1536, end, 1586))
+        duplicate = _frame(shift=-90)
+        duplicate.paste(_frame(shift=265).crop((710, 1536, 1100, 1586)), (710, 1536))
+        for image in [*damaged, duplicate, _frame(color=(255, 255, 190)),
+                      Image.new("RGB", (720, 1280)), _frame().resize((1080, 2160))]:
+            self.assertIsNone(read_number(image))
+        self.run.assert_not_called()
+
+    def test_digit_count_range_and_strict_output(self):
+        for printed, bad in [("8", b"0"), ("8", b"11"), ("8", b"8\n8"), ("8", b"?"),
+                             ("11", b"1"), ("11", b"01"), ("11", b"13"), ("11", b"")]:
+            with self.subTest(printed=printed, bad=bad):
+                self.run.return_value.stdout = bad
+                self.assertIsNone(read_number(_frame(printed)))
+        self.assertEqual(self.run.call_count, 8)
+
+    def test_empty_single_digit_retry_uses_only_in_memory_digit_crop(self):
+        self.run.side_effect = [subprocess.CompletedProcess([], 0, data) for data in (b"", b"1\n")]
+        with patch.dict("os.environ", PATH="/usr/bin"):
+            self.assertEqual(read_number(_frame("1")), 1)
+        self.assertIn("/usr/local/bin", self.which.call_args.kwargs["path"].split(":"))
+        self.assertEqual(self.run.call_count, 2)
+        for mode, call in zip(("7", "8"), self.run.call_args_list):
+            argv = call.args[0]
+            self.assertEqual(argv[1:3], ["stdin", "stdout"])
+            self.assertEqual(argv[argv.index("--psm") + 1], mode)
+            self.assertIn("tessedit_char_whitelist=0123456789", argv)
+            self.assertTrue(0 < call.kwargs["timeout"] <= 2)
+            self.assertTrue(call.kwargs["check"])
+            with Image.open(BytesIO(call.kwargs["input"])) as image:
+                self.assertEqual(image.size, (36 * 3 + 48, 150 + 48))
+                self.assertEqual(image.mode, "L")
+
+    def test_two_equal_frames_copy_and_interruptions(self):
+        detector = NumberDetector()
+        self.run.return_value.stdout = b"8"
+        frame = _frame()
+        ref = weakref.ref(frame)
+        self.assertEqual(detector.update(frame), (None, None))
+        del frame
+        self.assertIsNone(ref())
+        copy = deepcopy(detector)
+        self.assertEqual(copy.update(_frame()), (8, None))
+        self.assertEqual(detector.update(_frame(color="black")), (None, None))
+        self.assertEqual(detector.update(_frame()), (None, None))
+        self.assertEqual(detector.update(_frame()), (8, None))
+        self.run.return_value.stdout = b"11"
+        self.assertEqual(detector.update(_frame("11")), (None, None))
+        self.assertEqual(detector.update(_frame("11")), (11, None))
+        self.assertEqual(detector.update(_frame("11")), (11, None))
+
+    def test_invalid_frames_and_missing_tool(self):
+        closed = _frame()
+        closed.close()
+        for frame in (None, closed, _frame().convert("L")):
+            with self.assertRaisesRegex(ValueError, "画面"):
+                read_number(frame)
+        self.which.return_value = None
+        with self.assertRaisesRegex(ValueError, "未找到 Tesseract"):
+            NumberDetector()
+        with self.assertRaisesRegex(ValueError, "未找到 Tesseract"):
+            read_number(_frame())
+
+    def test_ocr_errors_break_streak(self):
+        detector = NumberDetector()
+        self.run.return_value.stdout = b"8"
+        for error in (subprocess.TimeoutExpired([], 2), OSError("private path"),
+                      subprocess.CalledProcessError(1, [])):
+            detector.update(_frame())
+            self.run.side_effect = error
+            with self.assertRaisesRegex(ValueError, "号码识别") as caught:
+                detector.update(_frame())
+            self.assertNotIn("private", str(caught.exception))
+            self.run.side_effect = None
+            self.assertEqual(detector.update(_frame()), (None, None))
