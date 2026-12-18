@@ -77,6 +77,19 @@ tesseract --list-langs
 
 程序不会从画面或转写中自动提取说法。所有说法均待验证，核对提示不能用来判定身份。
 
+### AI 分析
+
+打开[发言笔记](http://127.0.0.1:18766/notes/)的「AI 分析」。**演示和本局分析都会通过网络调用 MiniMax M4，消耗真实额度。** 本机通过 SSH 连接已配置的 `mac-mini`，由 Mac mini 上的 OpenClaw 网关使用 MiniMax OAuth 授权调用 `minimax-portal/MiniMax-M4`。需要 Mac mini 在线、SSH 能免交互连接、网关可用且 OAuth 授权有效。笔记页不需要填写令牌。
+
+- **测试 AI 分析**可以在未开局时使用。每次点击只发送内置的虚构样例进行一次分析，不读本局笔记，也不启动采音。「演示新局」另用内置样音测试本机转写。
+- **开启本局分析**默认关闭。选择最新且未结束的一局，确认有权发送本局资料，勾选授权后点击开启。可以只用票型或玩家说法进行分析，无需录音。切换到其他笔记标签可继续记录。
+- **核对原文**可查看处理后的引用。先看本地同投、互投和改票，再核对模型给出的矛盾、关系、依据和反证。嫌疑分只用于相对排序，未评分者不排名。同投不能证明同阵营，模型也可能误读转写或弄错轮次。
+- **关闭分析**会停止后续轮询并清空结果。隐藏或离开页面、切局、结束对局也会关闭分析。已发送的内容无法撤回。分析与录音分别控制，关闭分析不会停止录音。
+
+每次实局调用会重新发送当前证据快照，可能包括之前已发送的内容。范围包括已结束的转写（含本人发言）、正式票、受支持板子的规则、本板有效说法和本地票型提示。原始音频、画面、临时文字、手记、说法备注和待核对票不发送。常见电话、邮箱等会被遮盖，文字仍可能残留姓名或其他隐私。快照过长会截断，页面有提示。
+
+页面约每 2 秒向本机查询一次。出现新证据后会安排更新，调用起点至少相隔 15 秒，同时只处理一次请求。等待时可能仍显示上次分析，更正或撤回原证据会清除对应旧结果。网关响应时间不固定，本机单次等待上限为 180 秒，远端可能更早报错。失败时可先核对本地票型，再点「重试分析」。新调用或重试可能再次产生费用。详见[分析验收与限制](docs/35-analysis-check.md)。
+
 ### 采集与隐私
 
 **关闭识别不会停止录音，录音可能继续沿用最后的发言人。** 需要停录时点「暂停」或「结束本局」。要转写现场声音，先取得参与者同意，核对本人座位和当前发言人，勾选同意后点「开始采集」。未选座时游戏声音不送入转写，麦克风仍归本人。手动清空发言人前须暂停。已结束的转写段可改文字和手记，麦克风座位固定。演示新局只处理内置样音，不播放声音或采集现场。
@@ -90,10 +103,11 @@ tesseract --list-langs
 ```bash
 .venv/bin/python -m unittest notes.test_stage3 -v
 .venv/bin/python -m unittest notes.test_board_flow -v
+.venv/bin/python -m unittest notes.test_minimax notes.test_evidence notes.test_deduce notes.test_patterns notes.test_insights notes.test_analyst notes.test_analysis_flow -v
 .venv/bin/python -m unittest notes.test_frames notes.test_speaker notes.test_vision notes.test_vision_flow notes.test_number notes.test_short_turns notes.test_number_flow notes.test_phases notes.test_ballots notes.test_timeline notes.test_archive notes.test_desk -v
 ```
 
-两板联调使用合成 OCR 文字框和模拟帧，验证双帧确认、手动纠正、说法归档、换局隔离及导出，无法据此估算实战识别准确率。
+AI 分析自检使用虚构笔记与模拟网关，不连接 Mac mini 或消耗模型额度。两板联调使用合成 OCR 文字框和模拟帧，验证双帧确认、手动纠正、说法归档、换局隔离及导出，无法据此估算实战识别准确率。
 
 ### 新增本机语音转写（可选）
 
