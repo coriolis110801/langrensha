@@ -10,7 +10,7 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.csrf import ensure_csrf_cookie
 from django.views.decorators.http import require_GET, require_POST
 
-from notes import db, service
+from notes import db, insights, service
 
 ROOT = Path(__file__).resolve().parents[1]
 TEMPLATE_NAME = "notes/index.html"
@@ -94,6 +94,24 @@ def vision(request):
         return _json(service._fail("请求体须为 JSON 对象"), 400)
     try:
         result = service.speaker.handle(payload)
+    except db.ApiError as exc:
+        return _json(service._fail(exc.message), exc.status)
+    return _json(service._dumps({"ok": True, **result}))
+
+
+@never_cache
+@require_POST
+def analysis(request):
+    if not _local(request):
+        return _denied()
+    if request.content_type != "application/json":
+        return _json(service._fail("请求体须为 JSON 对象"), 400)
+    try:
+        payload = json.loads(request.body.decode("utf-8"))
+    except (ValueError, RecursionError):
+        return _json(service._fail("请求体须为 JSON 对象"), 400)
+    try:
+        result = insights.manager.handle(payload)
     except db.ApiError as exc:
         return _json(service._fail(exc.message), exc.status)
     return _json(service._dumps({"ok": True, **result}))
