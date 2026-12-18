@@ -10,3 +10,6 @@
 notes/templates/notes/index.html、notes/test_quickstart.py、notes/test_analyst.py、notes/test_desk.py、notes/tests.py、README.md、docs/36-quickstart.md、reports/36-quickstart.md。只改所列文件。
 ## 边界与完成
 仅本工作区，必读相关已有代码和说明，禁操作游戏、真实采集、录音、保存画面、写真实笔记、改密钥或 .env、推送、删除分支。禁网络或真实模型调用（Lead单独验收），测试限虚构数据、模拟帧和临时数据库，Python /Users/zhenyuli/workspace/github.com/coriolis110801/狼人杀/.venv/bin/python。不再派发。蓝图不清将缺项标 blocked 上报，勿猜测。报告 reports/36-quickstart.md 写改动、命令验证、限制、模型 ID。提交允许文件 git add 和 git commit，勿 push。
+
+## Lead 审核意见
+用户在另一会话最新明确要求「我希望一键启动，不需要分别点」，覆盖上方分开开启要求。选座后只点一次「一键开局」即自动启动画面识别、语音转写（无人发言则等到识别座位自行继续）、M4 后台分析，不再要求分别点或额外确认。按钮旁提前注明采音、转写和本局资料发给 MiniMax、消耗额度和需征得参与者同意。只在本人主动点击后生效，不代点或宣称他人同意。单独停止控制及失败提示保留。模拟验证，不开真实录音或发送真实数据。
