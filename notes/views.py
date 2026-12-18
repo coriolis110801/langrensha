@@ -6,6 +6,7 @@ from pathlib import Path
 from django.http import HttpResponse
 from django.middleware.csrf import get_token
 from django.template import Context, Engine
+from django.views.decorators.cache import never_cache
 from django.views.decorators.csrf import ensure_csrf_cookie
 from django.views.decorators.http import require_GET, require_POST
 
@@ -80,6 +81,22 @@ def action(request):
         payload = None
     status, body = service.handle(payload)
     return _json(body, status)
+
+
+@never_cache
+@require_POST
+def vision(request):
+    if not _local(request):
+        return _denied()
+    try:
+        payload = json.loads(request.body.decode("utf-8"))
+    except (ValueError, RecursionError):
+        return _json(service._fail("请求体须为 JSON 对象"), 400)
+    try:
+        result = service.speaker.handle(payload)
+    except db.ApiError as exc:
+        return _json(service._fail(exc.message), exc.status)
+    return _json(service._dumps({"ok": True, **result}))
 
 
 @require_GET

@@ -4,7 +4,7 @@ import hashlib
 import json
 import threading
 
-from notes import capture, db
+from notes import capture, db, vision
 
 _action_lock = threading.Lock()
 
@@ -32,7 +32,10 @@ def handle(payload):
             hit = _peek(request_id, op, digest)
             if hit is not None:
                 return hit
-            return _OPS[op](payload, request_id, op, digest)
+            result = _OPS[op](payload, request_id, op, digest)
+            if result[0] == 200:
+                speaker.after_action(op, payload.get("game_id"))
+            return result
         except db.ApiError as exc:
             if not exc.store:
                 return exc.status, _fail(exc.message)
@@ -93,14 +96,24 @@ def _op_select(payload, request_id, op, digest):
     if "seat" not in payload:
         raise db.ApiError("缺少座位")
     seat = _seat(payload.get("seat"), allow_null=True)
+    return _select(game_id, seat, action=(request_id, op, digest))
+
+
+def _select(game_id, seat, *, action=None, guard=None):
+    """调用方持有动作锁。仅自动识别提供快照校验，允许 live 清空。"""
+    def read(conn):
+        return guard(conn) if guard else db.get_game(conn, game_id)
+
     session = None
     with db.lock:
-        game = db.get_game(db.connect(), game_id)
+        game = read(db.connect())
         if game is None:
             raise db.ApiError("无此局", 404)
         if game["status"] == "stopped":
             raise db.ApiError("当前状态不能执行")
-        if game["status"] == "live" and seat is None:
+        if guard and seat == game["selected_seat"]:
+            return
+        if not guard and game["status"] == "live" and seat is None:
             raise db.ApiError("采集中请先暂停再清空发言人")
         if game["status"] == "live" and seat != game["selected_seat"]:
             session = capture.current()
@@ -113,31 +126,34 @@ def _op_select(payload, request_id, op, digest):
             raise db.ApiError("刷新超时")
 
         def mutate(conn):
-            current = db.get_game(conn, game_id)
+            current = read(conn)
             if current is None:
                 return Outcome(error="无此局", status=404)
             if current["status"] == "stopped":
                 return Outcome(error="当前状态不能执行")
-            if current["status"] == "live" and seat is None:
+            if not guard and current["status"] == "live" and seat is None:
                 return Outcome(error="采集中请先暂停再清空发言人")
-            if current["status"] == "live" and seat != current["selected_seat"]:
-                db.close_open(conn, game_id, db.now_ms())
-                conn.execute(
-                    "UPDATE games SET selected_seat=? WHERE id=?",
-                    (seat, game_id),
-                )
-                db.open_turn(conn, db.get_game(conn, game_id), db.now_ms())
-            else:
-                conn.execute(
-                    "UPDATE games SET selected_seat=? WHERE id=?",
-                    (seat, game_id),
-                )
+            if seat != current["selected_seat"]:
+                live = current["status"] == "live"
+                if live:
+                    db.close_open(conn, game_id, db.now_ms())
+                conn.execute("UPDATE games SET selected_seat=? WHERE id=?", (seat, game_id))
+                if live:
+                    db.open_turn(conn, db.get_game(conn, game_id), db.now_ms())
             return Outcome(gid=game_id)
 
-        return _save(request_id, op, digest, mutate)
+        if action:
+            return _save(*action, mutate)
+        with db.lock:
+            conn = db.connect()
+            with db.transaction(conn):
+                mutate(conn)
     finally:
         if session is not None:
             session.hold = False
+
+
+speaker = vision.Vision(_action_lock, _select)
 
 
 def _op_start(payload, request_id, op, digest):

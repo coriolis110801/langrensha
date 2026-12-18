@@ -6,5 +6,6 @@ urlpatterns = [
     path("", views.index, name="notes-index"),
     path("state/", views.state, name="notes-state"),
     path("action/", views.action, name="notes-action"),
+    path("vision/", views.vision, name="notes-vision"),
     path("export/", views.export, name="notes-export"),
 ]
