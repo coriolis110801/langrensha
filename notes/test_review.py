@@ -142,8 +142,9 @@ class ReviewTests(unittest.TestCase):
         self.publish("mic", "我的发言")
         service._select(self.gid, None)
         self.publish("mic", "未确认")
+        self.act("select", seat=9)
         self.assertEqual([job.source for job in scope.queue], ["game", "mic"])
-        self.assertNotIn("七号是平民", str(insights._Input(self.gid).data))
+        self.assertTrue(insights._Input(self.gid).empty)
         self.send.side_effect = ["七号是平民。", "我的发言。"]
         scope.run()
         self.assertEqual(self.send.call_count, 2)
@@ -155,6 +156,26 @@ class ReviewTests(unittest.TestCase):
         self.assertNotIn("originals", str(data))
         self.assertNotIn("review_pcm", str(data))
         self.assertIn("七号是平民。", str(data))
+        self.assertEqual([s["seat"] for s in data["speeches"]], [7, 4])
+        self.assertIn("我的发言。", str(data))
+        self.act("review_off")
+        self.assertEqual(insights._Input(self.gid).data, data)
+        for local in ("本人的游戏回声", "未确认"):
+            self.assertIn(local, str(self.state()["segments"]))
+            self.assertNotIn(local, str(data))
+
+    def test_manual_game_keeps_previous_channels(self):
+        self.new(False)
+        self.act("start", consent=True)
+        self.act("select", seat=4)
+        self.publish("game", "旧游戏路")
+        self.publish("mic", "旧麦路")
+        service._select(self.gid, None)
+        self.publish("mic", "手动局麦路")
+        self.act("pause")
+        self.assertCountEqual([s["text"] for s in insights._Input(self.gid).data["speeches"]],
+                              ["旧游戏路", "旧麦路", "手动局麦路"])
+        self.send.assert_not_called()
 
     def test_reverse_order_mismatch_and_manual_edit(self):
         self.new()

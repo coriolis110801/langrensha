@@ -230,6 +230,18 @@ def set_error(conn, game_id, message):
     conn.execute("UPDATE games SET error=? WHERE id=?", (message, game_id))
 
 
+def mark_single_channel(conn, game_id):
+    # 只记新局的取证规则，不保存任何发送授权。关复核或重启后也不能把回声补送。
+    conn.execute("CREATE TABLE IF NOT EXISTS single_channel_games (game_id INTEGER PRIMARY KEY)")
+    conn.execute("INSERT INTO single_channel_games VALUES (?)", (game_id,))
+
+
+def single_channel(conn, game_id):
+    if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='single_channel_games'").fetchone():
+        return False
+    return conn.execute("SELECT 1 FROM single_channel_games WHERE game_id=?", (game_id,)).fetchone() is not None
+
+
 def list_segments(conn, game_id):
     rows = conn.execute(
         """

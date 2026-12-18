@@ -119,7 +119,10 @@ def _op_new_game(payload, request_id, op, digest):
         previous = db.latest_game(conn)
         if previous:
             timeline.close(conn, previous["id"], db.now_ms())
-        return Outcome(gid=db.insert_game(conn, my_seat, db.now_ms()))
+        gid = db.insert_game(conn, my_seat, db.now_ms())
+        if payload.get("review_audio") is True:
+            db.mark_single_channel(conn, gid)
+        return Outcome(gid=gid)
 
     status, body = _save(request_id, op, digest, mutate)
     if status == 200:

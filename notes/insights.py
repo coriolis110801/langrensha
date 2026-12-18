@@ -43,6 +43,16 @@ def _latest(conn, gid):
     return game
 
 
+def _speaker_segments(segments, mine):
+    # 同一轮的麦、游戏段共享天、轮、序号。先查座位，再过滤待复核段。
+    def turn(row):
+        return row["day"], row["round"], row["seq"]
+
+    seats = {turn(s): s["seat"] for s in segments if s["channel"] == "game"}
+    return [s for s in segments if seats.get(turn(s)) is not None
+            and s["channel"] == ("mic" if seats[turn(s)] == mine else "game")]
+
+
 def _read(gid):
     if gid is None:
         return _demo_state()
@@ -51,7 +61,10 @@ def _read(gid):
         conn = db.connect()
         game = _latest(conn, gid)
         waiting = review.pending(gid)
-        segments = [s for s in db.list_segments(conn, gid) if s["id"] not in waiting]
+        segments = db.list_segments(conn, gid)
+        if db.single_channel(conn, gid):
+            segments = _speaker_segments(segments, game["my_seat"])
+        segments = [s for s in segments if s["id"] not in waiting]
         summary = service._summary(conn, gid, [], [])
     return dict(game=game, segments=segments, votes=summary["votes"],
                 claims=summary["claims"], board=summary["board"])
