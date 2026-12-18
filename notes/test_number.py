@@ -133,6 +133,24 @@ class NumberTests(unittest.TestCase):
             with self.subTest(size=size):
                 self.assertEqual(read_number(_frame("11", election=True).resize(size)), 11)
 
+    def test_left_aligned_election_labels(self):
+        for seat in (11, 12):
+            for left in (333, 250):
+                with self.subTest(seat=seat, left=left):
+                    self.run.return_value.stdout = str(seat).encode()
+                    frame = _frame(str(seat), left - 450, election=True)
+                    detector = NumberDetector()
+                    self.assertEqual(detector.update(frame), (None, None))
+                    self.assertEqual(detector.update(frame), (seat, None))
+                    self.assertEqual(detector.confirmed_kind, "election")
+
+    def test_left_noise_and_clipped_election_are_not_labels(self):
+        noise = _frame("11", 333 - 450, election=True)
+        noise.paste("white", (250, 1536, 349, 1586))
+        self.assertIsNone(read_number(noise))
+        self.assertIsNone(read_number(_frame("12", 235 - 450, election=True)))
+        self.run.assert_not_called()
+
     def test_election_requires_exact_prefix_and_complete_suffix(self):
         frame = _frame("1", -53, election=True)
         for x, end in [(568, 616), (622, 669), (674, 722), (728, 775), (783, 826)]:

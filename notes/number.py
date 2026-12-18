@@ -128,9 +128,11 @@ def _read_label(image: Image.Image) -> tuple[int, str] | None:
         return None
     exe = _tesseract()
     w, h = image.size
-    box = (350 * w / 1440, 1536 * h / 2560, 1100 * w / 1440, 1586 * h / 2560)
+    # 双位警上标签的左括号可在 x=333，保留整段横向余量及原始字距。
+    left, right = 250, 1100
+    box = (left * w / 1440, 1536 * h / 2560, right * w / 1440, 1586 * h / 2560)
     try:
-        strip = image.resize((750, 50), Image.Resampling.LANCZOS, box=box)
+        strip = image.resize((right - left, 50), Image.Resampling.LANCZOS, box=box)
     except (OSError, ValueError):
         raise ValueError("无法读取画面，请重试") from None
     candidate = _digits(np.asarray(strip).min(axis=2) > 190)

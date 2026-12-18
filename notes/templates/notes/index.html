@@ -512,8 +512,14 @@
         return games().some(function (item) { return item.status === "live" && item.id !== id; });
       }
 
+      function waitingForVoice(row) {
+        return !!(voiceWait && !voiceWait.queued && row && row.id === voiceWait.id &&
+          row.status === voiceWait.status && (row.status === "idle" || row.status === "paused") && !isDemo(row));
+      }
+
       function statusText(row) {
         if (!row) return "未开局";
+        if (waitingForVoice(row)) return "等待发言";
         var demo = isDemo(row);
         if (row.status === "live" && demo) return "演示中";
         if (row.status === "live") return "实时";
@@ -824,8 +830,6 @@
 
       function paintStatus() {
         var row = game();
-        paintBadge(document.getElementById("badge"), document.getElementById("badge-text"), row);
-        paintBadge(document.getElementById("badge-main"), document.getElementById("badge-main-text"), row);
         var seq = row ? currentSeq(row) : null;
         document.getElementById("side-meta").textContent = row
           ? "第 " + row.day + " 天 · 第 " + row.round + " 轮 · 我的座位 " + row.my_seat
@@ -843,7 +847,6 @@
         document.getElementById("top-meta").appendChild(order);
         if (row) document.getElementById("top-meta").appendChild(mine);
         document.getElementById("mine-label").textContent = row ? "新局我的座位" : "我的座位";
-        document.title = statusText(row) + " · 发言笔记";
         var other = row ? games().find(function (item) { return item.status === "live" && item.id !== row.id; }) : games().find(function (item) { return item.status === "live"; });
         document.getElementById("aside-note").textContent = other ? "第 " + other.id + " 局正在采集，可从历史对局打开。" : "";
         paintError();
@@ -871,6 +874,11 @@
 
       function paintControls() {
         var row = game();
+        const waiting = waitingForVoice(row);
+        paintBadge(byId("badge"), byId("badge-text"), row);
+        paintBadge(byId("badge-main"), byId("badge-main-text"), row);
+        document.title = statusText(row) + " · 发言笔记";
+        renderHistory();
         paintVision();
         paintAnalysis();
         setDisabled("board-select", app.busy || !row || (app.viewId != null && row.id !== app.viewId));
@@ -890,7 +898,7 @@
         byId("btn-pause").textContent = demoRow ? "暂停演示" : "暂停转写";
         byId("btn-resume").hidden = !!voiceWait || status !== "paused";
         byId("btn-resume").textContent = demoRow ? "恢复演示" : "恢复语音转写";
-        byId("btn-cancel-wait").hidden = !voiceWait;
+        byId("btn-cancel-wait").hidden = !waiting;
         setDisabled("btn-start", app.busy || !idleLive || blocked || !canStart);
         setDisabled("btn-pause", app.busy || status !== "live");
         setDisabled("btn-resume", app.busy || status !== "paused" || blocked || (!demoRow && !canStart));
@@ -898,7 +906,7 @@
         setDisabled("btn-round", app.busy || !row || status === "stopped");
         setDisabled("btn-stop", app.busy || !row || status === "stopped");
         setDisabled("btn-demo", app.busy || anyLive() || !hasMine);
-        byId("start-hint").textContent = voiceWait ? "等待识别发言人，尚未录音。" :
+        byId("start-hint").textContent = waiting ? "等待识别发言人，尚未录音。" :
           !hasMine && !anyLive() ? "请先选择我的座位。" :
           (idleLive || (status === "paused" && !demoRow)) && !canStart ? "请先指定当前发言人。" : "";
         paintSeats();
@@ -922,7 +930,7 @@
         var sel = document.getElementById("history");
         if (document.activeElement === sel) return;
         var key = JSON.stringify(games().map(function (row) {
-          return [row.id, row.status, row.day, row.round, row.demo, row.my_seat];
+          return [row.id, statusText(row), row.day, row.round, row.demo, row.my_seat];
         })) + "#" + (app.viewId == null ? "" : app.viewId);
         if (key === app.historyKey) return;
         app.historyKey = key;
@@ -1516,7 +1524,6 @@
         paintBoard();
         paintControls();
         paintInterim();
-        renderHistory();
         renderTimeline();
         syncExport();
       }

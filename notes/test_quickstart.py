@@ -14,8 +14,9 @@ def part(start, end):
 
 
 CONTROLS = "".join([
-    part("var app =", "function paintBadge"),
+    part("var app =", "function currentSeq"),
     part("function paintControls()", "function paintInterim()"),
+    part("function historyLabel(", "function el("),
     part("const ai = name =>", "let view ="),
     part("async function createGame()", "function openEditor"),
     part('document.getElementById("btn-new").addEventListener', 'document.getElementById("filter").addEventListener'),
@@ -37,9 +38,9 @@ class QuickstartTests(unittest.TestCase):
         const assert = require("node:assert/strict");
         const elements = {}, events = {}, calls = [];
         const byId = id => elements[id] ||= {
-          textContent:"", addEventListener(name, fn){this[name]=fn}, replaceChildren(){}
+          textContent:"", addEventListener(name, fn){this[name]=fn}, replaceChildren(){}, appendChild(node){this.last=node}
         };
-        const document = {hidden:false, getElementById:byId, body:{getAttribute:()=>"csrf"},
+        const document = {hidden:false,createElement:()=>({}), getElementById:byId, body:{getAttribute:()=>"csrf"},
           addEventListener:(name,fn)=>events[name]=fn};
         const window = {addEventListener(){}}, setTimeout = () => 0, clearTimeout = () => {};
         const paintSeats = () => {}, paint = () => paintControls();
@@ -84,8 +85,17 @@ class QuickstartTests(unittest.TestCase):
           assert.equal(ops("inspect").length,1);
           assert.deepEqual(ops("enable"),[{op:"enable",game_id:1,consent:true}]);
           assert.equal(byId("btn-cancel-wait").hidden,false);
+          assert.equal(byId("badge-text").textContent,"等待发言");
+          assert.equal(byId("badge-main-text").textContent,"等待发言");
+          assert.match(document.title,/等待发言/);
+          assert.match(byId("history").last.textContent,/等待发言/);
+          assert.match(byId("start-hint").textContent,/尚未录音/);
+          assert.equal(statusText({...row,id:99}),"待开始");
+          assert.equal(statusText({...row,status:"live"}),"实时");
           frame = null;
           await recognize("tick");
+          await poll();
+          assert.equal(byId("badge-text").textContent,"等待发言");
           frame = 6;
           app.busy = true;
           await recognize("tick");
@@ -95,6 +105,8 @@ class QuickstartTests(unittest.TestCase):
           await tail;
           await recognize("tick");
           assert.equal(ops("start").length,1);
+          assert.equal(byId("badge-text").textContent,"实时");
+          assert.doesNotMatch(byId("start-hint").textContent,/尚未录音/);
           assert.equal(ops("start")[0].game_id,1);
           assert.equal(ops("start")[0].consent,true);
           assert.equal(ops("select").length,0);
@@ -113,10 +125,12 @@ class QuickstartTests(unittest.TestCase):
               ()=>byId("history").change({target:{value:"1"}})]) {
             await click("resume");
             assert.ok(voiceWait);
+            assert.equal(byId("badge-text").textContent,"等待发言");
             let release;
             frame = new Promise(resolve=>release=resolve);
             const stale = recognize("tick");
             cancel();
+            assert.equal(byId("badge-text").textContent,"暂停");
             release(9);
             await stale;
             await tail;
