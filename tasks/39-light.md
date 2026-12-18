@@ -10,3 +10,5 @@
 notes/number.py、notes/test_number.py、新增对应测试、docs/11-number.md、docs/39-light.md、reports/39-light.md。只改所列文件。
 ## 边界与完成
 仅本工作区，必读相关已有代码和说明，禁操作游戏、真实采集、录音、保存画面、写真实笔记、改密钥或 .env、推送、删除分支。禁网络或真实模型调用（Lead单独验收），测试限虚构数据、模拟帧和临时数据库，Python /Users/zhenyuli/workspace/github.com/coriolis110801/狼人杀/.venv/bin/python。不再派发。蓝图不清将缺项标 blocked 上报，勿猜测。报告 reports/39-light.md 写改动、命令验证、限制、模型 ID。提交允许文件 git add 和 git commit，勿 push。
+
+允许适配 notes/test_short_turns.py 的调用次数断言和 notes/test_vision.py 的模拟回调，原业务覆盖保持。
